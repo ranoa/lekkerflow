@@ -142,6 +142,10 @@
         <label class="switch"><input type="checkbox" id="lightSw"><span class="slider"></span></label></div>
       <div class="toggle" style="border-top:1px solid var(--line)"><span>Sport mode <span class="mini">(off = Eco)</span></span>
         <label class="switch"><input type="checkbox" id="sportSw"><span class="slider"></span></label></div>
+      <div style="border-top:1px solid var(--line);padding-top:12px;margin-top:4px">
+        <button class="primary" id="btnFlashTest" style="width:100%" disabled>🔦 Headlight flash test — watch the light</button>
+        <div class="mini" style="margin-top:8px">Runs through every channel &amp; encryption combo, flashing the light for each. Watch the real headlight and note which <b>TEST #</b> makes it blink — that's your working combo.</div>
+      </div>
     </div>
 
     <!-- SETTINGS / SPEED -->
@@ -328,6 +332,7 @@ function stripPkcs(a){const p=a[a.length-1];return (p>0&&p<=16)?a.subarray(0,a.l
    Connection state machine
    ===================================================================== */
 let device,txChar,rxChar,ctrlChar,dynKey=null,seed=DYNC_RAND1.slice();
+const writableChars=[];
 const tele={pasNum:5};
 const $=id=>document.getElementById(id);
 const hex=a=>Array.from(a,b=>b.toString(16).padStart(2,"0")).join(" ");
@@ -379,9 +384,11 @@ async function connect(){
     }
     // --- DIAGNOSTIC: enumerate every characteristic and subscribe to all notifiers ---
     const chars=await svc.getCharacteristics();
+    writableChars.length=0;
     log("=== GATT: "+chars.length+" characteristics in vendor service ===");
     for(const ch of chars){
       const p=ch.properties;
+      if(p.write||p.writeWithoutResponse) writableChars.push(ch);
       const flags=[p.notify&&"notify",p.indicate&&"indicate",p.write&&"write",
                    p.writeWithoutResponse&&"writeNR",p.read&&"read"].filter(Boolean).join(",");
       log("  "+ch.uuid.slice(0,8)+"  ["+flags+"]");
@@ -432,7 +439,7 @@ function onControl(ev){
     // confirm
     ctrlChar.writeValue(AES.ecbEncrypt(padPkcs(new Uint8Array([0x08])),FIXED_KEY))
       .then(()=>{ log("handshake confirmed — telemetry should begin");
-        $("btnWriteSpeed").disabled=false;$("btnReadSpeed").disabled=false; });
+        $("btnWriteSpeed").disabled=false;$("btnReadSpeed").disabled=false;$("btnFlashTest").disabled=false; });
   }
 }
 
@@ -528,6 +535,43 @@ async function sendData(frame){
   await txChar.writeValue(AES.ecbEncrypt(padZero(frame),dynKey));
 }
 
+// robust single write to a specific characteristic
+async function chWrite(ch,buf){
+  try{
+    if(ch.properties.write && ch.writeValueWithResponse) return await ch.writeValueWithResponse(buf);
+    if(ch.properties.writeWithoutResponse && ch.writeValueWithoutResponse) return await ch.writeValueWithoutResponse(buf);
+    return await ch.writeValue(buf);
+  }catch(e){ return await ch.writeValue(buf); }
+}
+
+// Sweep: flash the headlight across every writable char and every encryption mode.
+// The user watches the physical light and notes which TEST # makes it blink.
+async function flashTest(){
+  if(!dynKey){alertLine("Connect first.");return;}
+  const lightOn =new Uint8Array([0x13,0x10,0x6d,0x00,0x04,0x05,0x00,0x01,0x00]);
+  const lightOff=new Uint8Array([0x13,0x10,0x6d,0x00,0x04,0x05,0x00,0x00,0x00]);
+  const modes=[
+    ["dynamic-key, zero-pad", f=>AES.ecbEncrypt(padZero(f),dynKey)],
+    ["fixed-key, PKCS-pad",   f=>AES.ecbEncrypt(padPkcs(f),FIXED_KEY)],
+    ["fixed-key, zero-pad",   f=>AES.ecbEncrypt(padZero(f),FIXED_KEY)],
+    ["plaintext (no encrypt)", f=>padZero(f)],
+  ];
+  log("================ FLASH TEST START ================");
+  let n=0;
+  for(const ch of writableChars){
+    for(const [name,enc] of modes){
+      n++;
+      log("TEST "+n+": char "+ch.uuid.slice(0,8)+" · "+name+" — watch the light NOW");
+      try{
+        await chWrite(ch,enc(lightOn));  await new Promise(r=>setTimeout(r,1300));
+        await chWrite(ch,enc(lightOff)); await new Promise(r=>setTimeout(r,700));
+      }catch(e){ log("   TEST "+n+" write error: "+e.message); }
+    }
+  }
+  log("================ FLASH TEST DONE ("+n+" tests) ================");
+  alertLine("Flash test finished. Which TEST number (if any) made the headlight blink? Tell me the number and I'll lock the app to that channel.");
+}
+
 /* ---- speed-limit write (EXPERIMENTAL) ---- */
 async function writeSpeed(){
   if(!dynKey)return;
@@ -563,7 +607,7 @@ async function pollBike(){
 
 function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null;
   $("btnConnect").disabled=false;$("btnDisconnect").disabled=true;
-  $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true; log("Disconnected."); }
+  $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true;$("btnFlashTest").disabled=true; log("Disconnected."); }
 
 /* ---- wiring ---- */
 $("btnConnect").onclick=connect;
@@ -572,6 +616,7 @@ $("btnWriteSpeed").onclick=writeSpeed;
 $("btnReadSpeed").onclick=readSpeed;
 $("btnClearLog").onclick=()=>$("log").textContent="";
 $("btnPoll").onclick=pollBike;
+$("btnFlashTest").onclick=flashTest;
 (function initWheels(){ const s=$("inWheel"); WHEELS.filter(w=>w[0]!=="700c").forEach(w=>{
   const o=document.createElement("option");o.value=w[0];o.textContent=w[0]+'″';s.appendChild(o);});
   s.value="20"; })();
