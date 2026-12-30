@@ -371,6 +371,9 @@ async function connect(){
     $("devName").textContent=device.name||device.id;
     device.addEventListener("gattserverdisconnected",onDisconnect);
     setStatus(false,"Connecting…");
+    // Randomize the handshake seed each session (the real app does this; a fixed
+    // seed yields the same session key every time and can trip replay protection).
+    seed=crypto.getRandomValues(new Uint8Array(4));
     const server=await device.gatt.connect();
     let svc;
     try{ svc=await server.getPrimaryService(SERVICE); }
@@ -414,7 +417,6 @@ async function connect(){
     }
     log("Connected. Starting handshake…");
     // Step 1: hello on CONTROL channel, encrypted with the fixed key (PKCS)
-    seed=DYNC_RAND1.slice();
     const hello=new Uint8Array([0x01,...seed]);
     await ctrlChar.writeValue(AES.ecbEncrypt(padPkcs(hello),FIXED_KEY));
     log("→ hello "+hex(hello));
