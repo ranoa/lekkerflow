@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LekkerFlow</title>
+<meta name="claude:search" content="A standalone Web Bluetooth control panel for Lekker e-bikes that use a Bafang CAN motor over the PairLink BLE bridge, the same hardware the old SwiftFlow / Bafang Go app talked to. It connects to the bike, decrypts live telemetry (speed, battery, BMS health, range), and lets the rider change assist level, lights, Sport/Eco and the speed limit. Resembles a bike dashboard or diagnostic tuning tool.">
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#121923; --panel2:#18212e; --line:#243142;
+    --txt:#e8eef6; --dim:#8aa0b8; --accent:#34d399; --accent2:#38bdf8;
+    --warn:#fbbf24; --danger:#f87171; --radius:16px;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 800px at 50% -10%,#15202e,#0b0f14);color:var(--txt);
+       padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);}
+  .wrap{max-width:720px;margin:0 auto;padding:18px 16px 40px}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+  .logo{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));
+        display:grid;place-items:center;font-weight:800;color:#06202a}
+  h1{font-size:20px;margin:0;letter-spacing:.3px}
+  .sub{color:var(--dim);font-size:12px;margin-top:2px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:14px}
+  .row{display:flex;gap:12px;flex-wrap:wrap}
+  button{font:inherit;border:0;border-radius:12px;padding:12px 16px;background:var(--panel2);color:var(--txt);
+         cursor:pointer;border:1px solid var(--line);transition:.15s;font-weight:600}
+  button:hover{border-color:var(--accent2)}
+  button:active{transform:translateY(1px)}
+  button.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#06202a;border:0}
+  button:disabled{opacity:.4;cursor:not-allowed;transform:none}
+  .pill{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--dim);
+        border:1px solid var(--line);border-radius:999px;padding:5px 11px}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--danger)}
+  .dot.on{background:var(--accent);box-shadow:0 0 10px var(--accent)}
+  .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+  .metric{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:14px}
+  .metric .lbl{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.6px}
+  .metric .val{font-size:30px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums;line-height:1}
+  .metric .u{font-size:13px;color:var(--dim);font-weight:600;margin-left:3px}
+  .speedbig .val{font-size:52px;background:linear-gradient(135deg,var(--accent),var(--accent2));
+                 -webkit-background-clip:text;background-clip:text;color:transparent}
+  .bar{height:9px;background:#0c131c;border-radius:999px;overflow:hidden;margin-top:9px;border:1px solid var(--line)}
+  .bar > i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));width:0%}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.7px;color:var(--dim);margin:0 0 12px}
+  .seg{display:flex;gap:8px;flex-wrap:wrap}
+  .seg button{flex:1;min-width:44px}
+  .seg button.sel{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#06202a;border:0}
+  label.field{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
+  input[type=number]{width:100%;background:#0c131c;border:1px solid var(--line);color:var(--txt);
+        border-radius:10px;padding:11px;font:inherit}
+  select{width:100%;background:#0c131c;border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:11px;font:inherit}
+  .toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0}
+  .switch{position:relative;width:52px;height:30px;flex:none}
+  .switch input{opacity:0;width:0;height:0}
+  .slider{position:absolute;inset:0;background:#2a3647;border-radius:999px;transition:.2s}
+  .slider:before{content:"";position:absolute;height:24px;width:24px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+  .switch input:checked + .slider{background:var(--accent)}
+  .switch input:checked + .slider:before{transform:translateX(22px)}
+  .note{font-size:12px;color:var(--dim);line-height:1.55}
+  .warnbox{background:rgba(248,113,113,.08);border:1px solid rgba(248,113,113,.45);border-radius:12px;padding:12px;margin-top:12px}
+  .warnbox b{color:var(--danger)}
+  .okbox{background:rgba(52,211,153,.07);border:1px solid rgba(52,211,153,.35);border-radius:12px;padding:12px}
+  #log{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--dim);
+       background:#070b10;border:1px solid var(--line);border-radius:10px;padding:10px;max-height:150px;overflow:auto;white-space:pre-wrap}
+  .hidden{display:none}
+  .mini{font-size:11px;color:var(--dim)}
+  a{color:var(--accent2)}
+  .tag{font-size:10px;font-weight:700;padding:2px 7px;border-radius:6px;background:rgba(251,191,36,.15);color:var(--warn);border:1px solid rgba(251,191,36,.4)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">L</div>
+    <div>
+      <h1>LekkerFlow</h1>
+      <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
+    </div>
+    <div style="margin-left:auto" class="pill"><span class="dot" id="statusDot"></span><span id="statusTxt">Disconnected</span></div>
+  </header>
+
+  <div class="card" id="connectCard">
+    <div class="row" style="align-items:center">
+      <button class="primary" id="btnConnect" style="font-size:16px;padding:15px 22px">🔗 Connect to bike</button>
+      <button id="btnDisconnect" disabled>Disconnect</button>
+      <span class="mini" id="devName"></span>
+    </div>
+    <div id="msg" class="warnbox hidden" style="margin-top:12px"></div>
+
+    <div id="btReady" class="okbox hidden" style="margin-top:12px">
+      <b>✓ Bluetooth ready.</b> Turn the bike on, keep it within a metre, then tap <b>Connect to bike</b> and
+      pick your bike from the list (it may show as a code like <b>DX…</b>, <b>BF…</b> or your bike's name — not
+      always "Lekker"). If you don't see it, make sure the bike is powered on and not connected in the Bafang/SwiftFlow app.
+    </div>
+
+    <div id="unsupported" class="warnbox hidden" style="margin-top:12px">
+      <b>This browser can't do Web Bluetooth.</b>
+      <div class="note" style="margin-top:6px" id="unsupMsg"></div>
+    </div>
+
+    <details id="iphoneHelp" style="margin-top:12px">
+      <summary style="cursor:pointer;color:var(--accent2);font-weight:600">📱 iPhone / Bluefy setup — tap for steps</summary>
+      <div class="note" style="margin-top:10px">
+        Safari and Chrome on iPhone <b>cannot</b> do Bluetooth. Use the free <b>Bluefy – Web BLE Browser</b> app:
+        <ol style="padding-left:18px;margin:8px 0">
+          <li>Install <b>Bluefy</b> from the App Store.</li>
+          <li>Save this <code>lekkerflow.html</code> file into the <b>Files</b> app (e.g. "On My iPhone" or iCloud Drive). AirDrop from a Mac also works.</li>
+          <li>Open <b>Bluefy</b> → tap its <b>folder / open-file</b> icon → browse to the file in Files → open it. (Or in the Files app, long-press the file → <b>Share</b> → <b>Bluefy</b>.)</li>
+          <li>Allow Bluetooth when iOS asks. Power on the bike, tap <b>Connect to bike</b>, pick it from the list.</li>
+        </ol>
+        The first time, iOS asks for Bluetooth permission for Bluefy — if you miss it, enable it in
+        <b>Settings → Bluefy → Bluetooth</b>.
+      </div>
+    </details>
+  </div>
+
+  <!-- DASHBOARD -->
+  <div id="dash" class="hidden">
+    <div class="card">
+      <div class="grid">
+        <div class="metric speedbig"><div class="lbl">Speed</div><div class="val"><span id="mSpeed">0.0</span><span class="u">km/h</span></div></div>
+        <div class="metric"><div class="lbl">Battery</div><div class="val"><span id="mBatt">–</span><span class="u">%</span></div>
+          <div class="bar"><i id="battBar"></i></div>
+          <div class="mini" id="mBattV" style="margin-top:6px">– V</div></div>
+        <div class="metric"><div class="lbl">Motor power</div><div class="val"><span id="mPower">0</span><span class="u">W</span></div>
+          <div class="mini" id="mCurrent" style="margin-top:6px">– A</div></div>
+        <div class="metric"><div class="lbl">Range est.</div><div class="val"><span id="mRange">–</span><span class="u">km</span></div>
+          <div class="mini" id="mCad" style="margin-top:6px">cadence – rpm</div></div>
+      </div>
+    </div>
+
+    <!-- CONTROLS -->
+    <div class="card">
+      <h2>Ride controls</h2>
+      <div class="mini" style="margin:-4px 0 8px">Assist level</div>
+      <div class="seg" id="pasSeg"></div>
+      <div class="toggle"><span>Headlight</span>
+        <label class="switch"><input type="checkbox" id="lightSw"><span class="slider"></span></label></div>
+      <div class="toggle" style="border-top:1px solid var(--line)"><span>Sport mode <span class="mini">(off = Eco)</span></span>
+        <label class="switch"><input type="checkbox" id="sportSw"><span class="slider"></span></label></div>
+    </div>
+
+    <!-- SETTINGS / SPEED -->
+    <div class="card">
+      <h2>Motor settings &amp; speed limit</h2>
+      <div class="grid" style="grid-template-columns:repeat(3,1fr)">
+        <div class="metric"><div class="lbl">Speed limit</div><div class="val" style="font-size:22px"><span id="sLimit">–</span><span class="u">km/h</span></div></div>
+        <div class="metric"><div class="lbl">Wheel</div><div class="val" style="font-size:22px"><span id="sWheel">–</span><span class="u">in</span></div></div>
+        <div class="metric"><div class="lbl">Assist levels</div><div class="val" style="font-size:22px"><span id="sPasNum">–</span></div></div>
+      </div>
+
+      <label class="field" for="inLimit">New speed limit (km/h)</label>
+      <input type="number" id="inLimit" min="1" max="60" step="0.5" value="25">
+      <label class="field" for="inWheel">Wheel diameter</label>
+      <select id="inWheel"></select>
+      <label class="field" for="inCirc">Wheel circumference (mm)</label>
+      <input type="number" id="inCirc" min="400" max="2510" step="1" value="2200">
+
+      <div class="row" style="margin-top:14px">
+        <button class="primary" id="btnWriteSpeed" disabled>Write speed settings to motor</button>
+        <button id="btnReadSpeed" disabled>Re-read</button>
+      </div>
+
+      <div class="warnbox">
+        <b>Read this before raising the limit.</b>
+        <div class="note" style="margin-top:6px">
+          On a public road a pedal-assist e-bike is legally capped (25&nbsp;km/h in the EU/UK/Australia,
+          20&nbsp;mph / 32&nbsp;km/h for some US classes). Lekker states that de-restricting the motor is
+          <b>illegal on public roads</b> and <b>voids your warranty and insurance</b>; it can also wear the
+          motor faster and may be unsafe on a bike not built for higher speed. Raise the limit only for private
+          land or a test bench, on a bike you own. You are responsible for how you use this.
+          <br><br>
+          <span class="tag">EXPERIMENTAL WRITE</span> Live telemetry, assist, lights and Sport/Eco use
+          commands confirmed against real bikes. The speed-limit <i>write</i> is reconstructed from the open
+          Bafang-CAN tooling and tunnelled over the same BLE bridge; it is <b>not yet confirmed on a Lekker
+          unit</b>. Some bikes also require a PIN/frame-number before accepting setting changes. Nothing here
+          flashes firmware — every change is reversible by writing the value back (default 25).
+        </div>
+      </div>
+
+      <div class="okbox" style="margin-top:12px">
+        <b>No-app route via the display (often easier):</b>
+        <div class="note" style="margin-top:6px">
+          Many Bafang displays (C-series, DPC, etc.) have a hidden settings menu. Typically: hold the
+          <b>+</b> and <b>–</b> buttons together (or <b>M</b> + <b>+</b>) for a few seconds to open settings,
+          scroll to the password / <i>Set</i> screen and enter <b>0512</b> (some units use <b>1919</b>). That
+          unlocks the parameters page, where <b>Speed Limit</b> and <b>Wheel Size</b> can be set directly on
+          the screen — no phone needed. The exact button combo depends on your display model, so check your
+          Bafang display manual. SwiftFlow / Bafang Go itself normally hides these fields, which is why the
+          display code exists. The same legal and warranty warning above applies to this route too.
+        </div>
+      </div>
+    </div>
+
+    <!-- BATTERY / BMS -->
+    <div class="card">
+      <h2>Battery health (BMS)</h2>
+      <div class="grid">
+        <div class="metric"><div class="lbl">State of health</div><div class="val" style="font-size:24px"><span id="bSoh">–</span><span class="u">%</span></div></div>
+        <div class="metric"><div class="lbl">Charge cycles</div><div class="val" style="font-size:24px"><span id="bCyc">–</span></div></div>
+        <div class="metric"><div class="lbl">Capacity</div><div class="val" style="font-size:20px"><span id="bCap">–</span><span class="u">mAh</span></div><div class="mini" id="bCapDesign" style="margin-top:6px">design –</div></div>
+        <div class="metric"><div class="lbl">Pack</div><div class="val" style="font-size:20px"><span id="bLayout">–</span></div><div class="mini" id="bTemp" style="margin-top:6px">– °C</div></div>
+      </div>
+      <div class="mini" id="bController" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Raw CAN log</h2>
+      <div id="log"></div>
+      <div class="row" style="margin-top:10px"><button id="btnClearLog">Clear</button><label class="pill"><input type="checkbox" id="logAll" style="margin:0 4px 0 0">log all frames</label></div>
+    </div>
+  </div>
+
+  <p class="mini" style="text-align:center;margin-top:18px">
+    LekkerFlow is an independent tool for your own bike. Not affiliated with Lekker or Bafang.
+    Protocol from public reverse-engineering projects (OpenBafangTool, bafang_canable_pro, insync-rower).
+  </p>
+</div>
+
+<script>
+"use strict";
+/* ========================================================================
+   Minimal AES-128 (ECB) — WebCrypto has no ECB mode, so we implement the
+   block cipher directly. Used exactly as the bike's PairLink bridge does:
+   fixed key "bafangOTAcontrol" for the handshake, dynamic key for data.
+   ===================================================================== */
+const AES = (() => {
+  const S=[],IS=[],RCON=[1];
+  (function(){
+    let p=1,q=1;
+    do{ p=p^(p<<1)^(p&0x80?0x11b:0); p&=0xff;
+        q^=q<<1;q^=q<<2;q^=q<<4;q&=0xff;q^=(q&0x80)?0x09:0;
+        const x=q^((q<<1|q>>7)&0xff)^((q<<2|q>>6)&0xff)^((q<<3|q>>5)&0xff)^((q<<4|q>>4)&0xff);
+        S[p]=(x^0x63)&0xff;
+    }while(p!==1);
+    S[0]=0x63;
+    for(let i=0;i<256;i++) IS[S[i]]=i;
+    for(let i=1;i<10;i++){ let v=RCON[i-1]<<1; if(v&0x100)v^=0x11b; RCON[i]=v&0xff; }
+  })();
+  const xt=a=>{let r=a<<1; if(r&0x100)r^=0x11b; return r&0xff;};
+  const mul=(a,b)=>{let r=0;for(let i=0;i<8;i++){if(b&1)r^=a;const h=a&0x80;a=(a<<1)&0xff;if(h)a^=0x1b;b>>=1;}return r;};
+  function expand(key){ // 16-byte key -> 176 bytes
+    const w=new Uint8Array(176); w.set(key);
+    for(let i=16;i<176;i+=4){
+      let a=w[i-4],b=w[i-3],c=w[i-2],d=w[i-1];
+      if(i%16===0){ const t=a; a=S[b]^RCON[i/16-1]; b=S[c]; c=S[d]; d=S[t]; }
+      w[i]=w[i-16]^a; w[i+1]=w[i-15]^b; w[i+2]=w[i-14]^c; w[i+3]=w[i-13]^d;
+    }
+    return w;
+  }
+  function encBlock(inp,w){
+    let s=inp.slice(0,16);
+    for(let i=0;i<16;i++)s[i]^=w[i];
+    for(let r=1;r<10;r++){
+      for(let i=0;i<16;i++)s[i]=S[s[i]];
+      s=shift(s); s=mix(s);
+      for(let i=0;i<16;i++)s[i]^=w[r*16+i];
+    }
+    for(let i=0;i<16;i++)s[i]=S[s[i]];
+    s=shift(s);
+    for(let i=0;i<16;i++)s[i]^=w[160+i];
+    return s;
+  }
+  function decBlock(inp,w){
+    let s=inp.slice(0,16);
+    for(let i=0;i<16;i++)s[i]^=w[160+i];
+    for(let r=9;r>0;r--){
+      s=ishift(s);
+      for(let i=0;i<16;i++)s[i]=IS[s[i]];
+      for(let i=0;i<16;i++)s[i]^=w[r*16+i];
+      s=imix(s);
+    }
+    s=ishift(s);
+    for(let i=0;i<16;i++)s[i]=IS[s[i]];
+    for(let i=0;i<16;i++)s[i]^=w[i];
+    return s;
+  }
+  // state is column-major in AES; we keep it row-major-ish but shiftRows must match.
+  function shift(s){const o=new Uint8Array(16);
+    for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=s[((c+r)%4)*4+r];return o;}
+  function ishift(s){const o=new Uint8Array(16);
+    for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=s[((c-r+4)%4)*4+r];return o;}
+  function mix(s){const o=new Uint8Array(16);
+    for(let c=0;c<4;c++){const i=c*4,a0=s[i],a1=s[i+1],a2=s[i+2],a3=s[i+3];
+      o[i]=xt(a0)^(xt(a1)^a1)^a2^a3; o[i+1]=a0^xt(a1)^(xt(a2)^a2)^a3;
+      o[i+2]=a0^a1^xt(a2)^(xt(a3)^a3); o[i+3]=(xt(a0)^a0)^a1^a2^xt(a3);}return o;}
+  function imix(s){const o=new Uint8Array(16);
+    for(let c=0;c<4;c++){const i=c*4,a0=s[i],a1=s[i+1],a2=s[i+2],a3=s[i+3];
+      o[i]=mul(a0,14)^mul(a1,11)^mul(a2,13)^mul(a3,9);
+      o[i+1]=mul(a0,9)^mul(a1,14)^mul(a2,11)^mul(a3,13);
+      o[i+2]=mul(a0,13)^mul(a1,9)^mul(a2,14)^mul(a3,11);
+      o[i+3]=mul(a0,11)^mul(a1,13)^mul(a2,9)^mul(a3,14);}return o;}
+  return {
+    expand,
+    ecbEncrypt(data,key){ const w=expand(key); const out=new Uint8Array(data.length);
+      for(let o=0;o<data.length;o+=16) out.set(encBlock(data.subarray(o,o+16),w),o); return out; },
+    ecbDecrypt(data,key){ const w=expand(key); const out=new Uint8Array(data.length);
+      for(let o=0;o<data.length;o+=16) out.set(decBlock(data.subarray(o,o+16),w),o); return out; }
+  };
+})();
+
+/* ========================================================================
+   Bafang / PairLink protocol
+   ===================================================================== */
+const SERVICE   = "49d554a6-76b1-11e9-8f9e-2a86e4085a59";
+const CH_TX      = "49d5571c-76b1-11e9-8f9e-2a86e4085a59"; // phone -> bike
+const CH_RX      = "49d5571d-76b1-11e9-8f9e-2a86e4085a59"; // bike  -> phone
+const CH_CONTROL = "49d55e56-76b1-11e9-8f9e-2a86e4085a59"; // handshake
+const FIXED_KEY  = new TextEncoder().encode("bafangOTAcontrol"); // 16 bytes
+const DYNC_RAND1 = new Uint8Array([0x44,0x33,0x11,0x11]);
+
+// assist-level -> controller value tables
+const PAS = {3:[6,0,12,2,3],4:[6,0,1,12,21,3],5:[6,0,11,13,21,23,3],9:[6,0,1,11,12,13,2,21,22,23,3]};
+function pasTable(n){return PAS[n]||PAS[5];}
+
+const WHEELS=[["16",[0x00,0x01]],["18",[0x10,0x01]],["20",[0x40,0x01]],["22",[0x60,0x01]],
+  ["24",[0x80,0x01]],["26",[0xa0,0x01]],["27.5",[0xf0,0x01]],["28",[0x00,0x02]],["29",[0x20,0x02]],["700c",[0x00,0x02]]];
+
+function padZero(a){const n=Math.ceil(a.length/16)*16||16;const o=new Uint8Array(n);o.set(a);return o;}
+function padPkcs(a){const p=16-(a.length%16||16);const o=new Uint8Array(a.length+p);o.set(a);o.fill(p,a.length);return o;}
+function stripPkcs(a){const p=a[a.length-1];return (p>0&&p<=16)?a.subarray(0,a.length-p):a;}
+
+/* ========================================================================
+   Connection state machine
+   ===================================================================== */
+let device,txChar,rxChar,ctrlChar,dynKey=null,seed=DYNC_RAND1.slice();
+const tele={pasNum:5};
+const $=id=>document.getElementById(id);
+const hex=a=>Array.from(a,b=>b.toString(16).padStart(2,"0")).join(" ");
+
+function alertLine(t){const m=$("msg");m.textContent=t;m.classList.remove("hidden");}
+function clearLine(){$("msg").classList.add("hidden");}
+function log(msg){const el=$("log");el.textContent=(new Date().toLocaleTimeString()+"  "+msg+"\n"+el.textContent).slice(0,8000);}
+function setStatus(on,txt){$("statusDot").classList.toggle("on",on);$("statusTxt").textContent=txt;}
+
+function isIOS(){return /iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);}
+function checkSupport(){
+  if(!navigator.bluetooth){
+    $("unsupported").classList.remove("hidden");
+    $("btnConnect").disabled=true;
+    $("unsupMsg").innerHTML = isIOS()
+      ? "You're in Safari or Chrome on iPhone — these don't support Web Bluetooth. Open this file in the free <b>Bluefy</b> app instead (see the iPhone setup steps above)."
+      : "Open this file in Chrome or Edge (Android/desktop), or Bluefy on iOS. It will not work inside the Claude app's preview pane.";
+    return false;
+  }
+  $("btReady").classList.remove("hidden");
+  return true;
+}
+
+async function connect(){
+  if(!checkSupport())return;
+  clearLine();
+  try{
+    log("Requesting device…");
+    // Show ALL nearby BLE devices: many Bafang/PairLink modules don't advertise the
+    // service UUID, so a filter can hide the bike (especially on iOS/Bluefy). The user
+    // picks their bike from the list; we still request access to the PairLink service.
+    device=await navigator.bluetooth.requestDevice({
+      acceptAllDevices:true,
+      optionalServices:[SERVICE]
+    });
+    $("devName").textContent=device.name||device.id;
+    device.addEventListener("gattserverdisconnected",onDisconnect);
+    setStatus(false,"Connecting…");
+    const server=await device.gatt.connect();
+    let svc;
+    try{ svc=await server.getPrimaryService(SERVICE); }
+    catch(e){
+      log("This device has no Bafang PairLink service — probably not your bike.");
+      setStatus(false,"Wrong device");
+      try{device.gatt.disconnect();}catch(_){}
+      $("btnConnect").disabled=false;
+      alertLine("That device isn't a Bafang PairLink bike (no matching Bluetooth service). Tap Connect again and pick a different one — your bike may appear as a code like DX… or BF….");
+      return;
+    }
+    txChar=await svc.getCharacteristic(CH_TX);
+    rxChar=await svc.getCharacteristic(CH_RX);
+    ctrlChar=await svc.getCharacteristic(CH_CONTROL);
+    await rxChar.startNotifications();
+    rxChar.addEventListener("characteristicvaluechanged",onData);
+    await ctrlChar.startNotifications();
+    ctrlChar.addEventListener("characteristicvaluechanged",onControl);
+    log("Connected. Starting handshake…");
+    // Step 1: hello on CONTROL channel, encrypted with the fixed key (PKCS)
+    seed=DYNC_RAND1.slice();
+    const hello=new Uint8Array([0x01,...seed]);
+    await ctrlChar.writeValue(AES.ecbEncrypt(padPkcs(hello),FIXED_KEY));
+    log("→ hello "+hex(hello));
+    setStatus(true,"Connected");
+    $("btnConnect").disabled=true;$("btnDisconnect").disabled=false;
+    $("dash").classList.remove("hidden");
+  }catch(e){ log("ERROR "+e.message); setStatus(false,"Disconnected"); }
+}
+
+function onControl(ev){
+  const ct=new Uint8Array(ev.target.value.buffer);
+  let resp;
+  try{ resp=AES.ecbDecrypt(ct,FIXED_KEY); resp=stripPkcs(resp); }catch(e){ return; }
+  log("← ctrl "+hex(resp));
+  if(resp[0]===0x02 && resp.length>=11){
+    // build 16-byte dynamic key: interleave seed + response bytes
+    const k=new Uint8Array(16);
+    for(let i=0;i<4;i++){ k[i*3]=seed[i]; k[i*3+1]=resp[1+i]; k[i*3+2]=resp[5+i]; }
+    k[12]=0x55;k[13]=0xaa;k[14]=resp[9];k[15]=resp[10];
+    dynKey=k;
+    log("dynamic key ready: "+hex(k));
+    // confirm
+    ctrlChar.writeValue(AES.ecbEncrypt(padPkcs(new Uint8Array([0x08])),FIXED_KEY))
+      .then(()=>{ log("handshake confirmed — telemetry should begin");
+        $("btnWriteSpeed").disabled=false;$("btnReadSpeed").disabled=false; });
+  }
+}
+
+function onData(ev){
+  if(!dynKey)return;
+  const ct=new Uint8Array(ev.target.value.buffer);
+  if(ct.length%16!==0)return;
+  const frame=AES.ecbDecrypt(ct,dynKey); // zero-padded CAN frame(s)
+  if($("logAll").checked) log("← "+hex(frame));
+  parseFrame(frame);
+}
+
+function u16(f,i){return f[i]|(f[i+1]<<8);}
+function s16(f,i){const v=u16(f,i);return v>0x7fff?v-0x10000:v;}
+
+function parseFrame(f){
+  if(f.length<6)return;
+  const cmd=f[2],sub=f[3],g=(cmd<<8)|sub;
+  const d=i=>f[5+i]??0;
+  switch(g){
+    case 0x3201:{ // speed / current / voltage / temps
+      tele.speed=(d(0)|(d(1)<<8))/100;
+      tele.current=(d(2)|(d(3)<<8))/100;
+      tele.voltage=(d(4)|(d(5)<<8))/100;
+      $("mSpeed").textContent=tele.speed.toFixed(1);
+      $("mCurrent").textContent=tele.current.toFixed(1)+" A";
+      $("mBattV").textContent=tele.voltage.toFixed(1)+" V";
+      $("mPower").textContent=Math.max(0,Math.round(tele.voltage*tele.current));
+      break; }
+    case 0x3200:{ // battery%, trip, cadence, range
+      const b=d(0); $("mBatt").textContent=b;$("battBar").style.width=Math.max(0,Math.min(100,b))+"%";
+      $("mCad").textContent="cadence "+d(3)+" rpm";
+      const r=d(6)|(d(7)<<8);
+      $("mRange").textContent=(r===0xffff)?"–":(r/100).toFixed(0);
+      break; }
+    case 0x3203:{ // speed limit / wheel / circumference
+      const lim=(d(0)|(d(1)<<8))/100, circ=d(4)|(d(5)<<8);
+      $("sLimit").textContent=lim.toFixed(0);
+      $("sWheel").textContent=guessWheel(circ);
+      $("inLimit").value=lim.toFixed(1);
+      $("inCirc").value=circ||$("inCirc").value;
+      break; }
+    case 0x320c:{ const n=d(0); if([3,4,5,9].includes(n)){tele.pasNum=n;$("sPasNum").textContent=n;renderPas();} break; }
+    case 0x3206:{ tele.pasRaw=d(0); markPas(); break; }
+    case 0x3400:{ // BMS capacity + SOH
+      $("bCap").textContent=u16(f,5+2); // remaining
+      $("bCapDesign").textContent="full "+u16(f,5+0)+" mAh";
+      $("bSoh").textContent=d(6); break; }
+    case 0x3401:{ $("bTemp").textContent=(d(4)-40)+" °C"; break; }
+    case 0x6400:{ $("bLayout").textContent=d(0)+"S"+d(1)+"P"; $("bCapDesign").textContent="design "+u16(f,5+2)+" mAh"; break; }
+    case 0x6401:{ $("bCyc").textContent=u16(f,5+0); break; }
+    case 0x0003:{ // controller model/serial ascii
+      const txt=new TextDecoder().decode(f.subarray(5)).replace(/\0.*$/,"").trim();
+      if(txt) $("bController").textContent="Controller: "+txt; break; }
+  }
+}
+function guessWheel(circ){
+  if(!circ)return "–";
+  let best="?",bd=1e9; const map={16:1300,18:1450,20:1589,22:1750,24:1900,26:2050,"27.5":2180,28:2200,29:2300};
+  for(const k in map){const diff=Math.abs(map[k]-circ);if(diff<bd){bd=diff;best=k;}} return best;
+}
+
+/* ---- controls ---- */
+function renderPas(){
+  const seg=$("pasSeg");seg.innerHTML="";
+  const labels=["Walk","0"]; for(let i=1;i<=tele.pasNum;i++)labels.push(String(i));
+  labels.forEach((lab,idx)=>{ const b=document.createElement("button");b.textContent=lab;
+    b.onclick=()=>setPas(idx); b.dataset.idx=idx; seg.appendChild(b); });
+  markPas();
+}
+function markPas(){
+  const table=pasTable(tele.pasNum); const idx=table.indexOf(tele.pasRaw);
+  document.querySelectorAll("#pasSeg button").forEach(b=>b.classList.toggle("sel",+b.dataset.idx===idx));
+}
+async function setPas(idx){
+  if(!dynKey)return;
+  const table=pasTable(tele.pasNum);
+  const i=Math.max(0,Math.min(table.length-1,idx));
+  const sport=$("sportSw").checked?1:0;
+  const light=$("lightSw").checked?1:0;
+  // app frame: [0x13, (DRIVE_UNIT<<3|WRITE)=0x10, 0x6D, 0x00, DLC=4, (sport<<4|pasNum), value, light, 0]
+  const frame=new Uint8Array([0x13,0x10,0x6d,0x00,0x04,(sport<<4)|tele.pasNum,table[i],light,0]);
+  await sendData(frame); log("→ assist idx "+idx+"  "+hex(frame));
+  tele.pasRaw=table[i]; markPas();
+}
+$("lightSw").onchange=()=>resendPas();
+$("sportSw").onchange=()=>resendPas();
+function resendPas(){ const sel=document.querySelector("#pasSeg button.sel"); setPas(sel?+sel.dataset.idx:1); }
+
+async function sendData(frame){
+  if(!dynKey){log("not ready");return;}
+  await txChar.writeValue(AES.ecbEncrypt(padZero(frame),dynKey));
+}
+
+/* ---- speed-limit write (EXPERIMENTAL) ---- */
+async function writeSpeed(){
+  if(!dynKey)return;
+  const lim=parseFloat($("inLimit").value)||25;
+  const circ=parseInt($("inCirc").value)||2200;
+  const code=WHEELS.find(w=>w[0]===$("inWheel").value)?.[1]||[0x40,0x01];
+  const v=Math.round(lim*100);
+  // app frame tunnelling the Bafang-CAN MotorSpeedParameters write (code 0x32 sub 0x03) to DRIVE_UNIT:
+  // [0x13, (DRIVE_UNIT<<3|WRITE_CMD)=0x10, 0x32, 0x03, DLC=6, spdLo, spdHi, wheel0, wheel1, circLo, circHi]
+  const frame=new Uint8Array([0x13,0x10,0x32,0x03,0x06, v&0xff,(v>>8)&0xff, code[0],code[1], circ&0xff,(circ>>8)&0xff]);
+  await sendData(frame);
+  log("→ WRITE speed "+lim+" km/h, circ "+circ+"  "+hex(frame));
+  setTimeout(readSpeed,600);
+}
+async function readSpeed(){
+  if(!dynKey)return;
+  // READ_CMD for MotorSpeedParameters: op=1
+  const frame=new Uint8Array([0x13,(0x02<<3)|0x01,0x32,0x03,0x00]);
+  await sendData(frame); log("→ read speed params");
+}
+
+function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null;
+  $("btnConnect").disabled=false;$("btnDisconnect").disabled=true;
+  $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true; log("Disconnected."); }
+
+/* ---- wiring ---- */
+$("btnConnect").onclick=connect;
+$("btnDisconnect").onclick=()=>{ if(device?.gatt?.connected)device.gatt.disconnect(); };
+$("btnWriteSpeed").onclick=writeSpeed;
+$("btnReadSpeed").onclick=readSpeed;
+$("btnClearLog").onclick=()=>$("log").textContent="";
+(function initWheels(){ const s=$("inWheel"); WHEELS.filter(w=>w[0]!=="700c").forEach(w=>{
+  const o=document.createElement("option");o.value=w[0];o.textContent=w[0]+'″';s.appendChild(o);});
+  s.value="20"; })();
+renderPas();
+checkSupport();
+</script>
+</body>
+</html>
