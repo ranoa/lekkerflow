@@ -377,13 +377,34 @@ async function connect(){
       alertLine("That device isn't a Bafang PairLink bike (no matching Bluetooth service). Tap Connect again and pick a different one — your bike may appear as a code like DX… or BF….");
       return;
     }
-    txChar=await svc.getCharacteristic(CH_TX);
-    rxChar=await svc.getCharacteristic(CH_RX);
-    ctrlChar=await svc.getCharacteristic(CH_CONTROL);
-    await rxChar.startNotifications();
-    rxChar.addEventListener("characteristicvaluechanged",onData);
-    await ctrlChar.startNotifications();
-    ctrlChar.addEventListener("characteristicvaluechanged",onControl);
+    // --- DIAGNOSTIC: enumerate every characteristic and subscribe to all notifiers ---
+    const chars=await svc.getCharacteristics();
+    log("=== GATT: "+chars.length+" characteristics in vendor service ===");
+    for(const ch of chars){
+      const p=ch.properties;
+      const flags=[p.notify&&"notify",p.indicate&&"indicate",p.write&&"write",
+                   p.writeWithoutResponse&&"writeNR",p.read&&"read"].filter(Boolean).join(",");
+      log("  "+ch.uuid.slice(0,8)+"  ["+flags+"]");
+      // keep references to the known roles
+      if(ch.uuid===CH_TX)txChar=ch;
+      if(ch.uuid===CH_CONTROL)ctrlChar=ch;
+      if(ch.uuid===CH_RX)rxChar=ch;
+      // subscribe to EVERY notify/indicate characteristic so we catch telemetry
+      if(p.notify||p.indicate){
+        try{
+          await ch.startNotifications();
+          const uid=ch.uuid.slice(0,8);
+          ch.addEventListener("characteristicvaluechanged",ev=>{
+            if(ch.uuid===CH_CONTROL){ onControl(ev); return; }
+            const raw=new Uint8Array(ev.target.value.buffer);
+            rxCount++; const c=$("rxCount"); if(c)c.textContent=rxCount;
+            log("← ["+uid+"] "+raw.length+"B "+hex(raw));
+            if(ch.uuid===CH_RX) onData(ev); // decode the known data channel
+          });
+          log("  subscribed → "+ch.uuid.slice(0,8));
+        }catch(e){ log("  notify FAIL on "+ch.uuid.slice(0,8)+": "+e.message); }
+      }
+    }
     log("Connected. Starting handshake…");
     // Step 1: hello on CONTROL channel, encrypted with the fixed key (PKCS)
     seed=DYNC_RAND1.slice();
@@ -418,12 +439,10 @@ function onControl(ev){
 let rxCount=0;
 function onData(ev){
   const ct=new Uint8Array(ev.target.value.buffer);
-  rxCount++; const c=$("rxCount"); if(c)c.textContent=rxCount;
-  if(!dynKey){ log("← RX("+ct.length+"B) but no key yet"); return; }
-  if(ct.length%16!==0){ log("← RX unaligned "+ct.length+"B: "+hex(ct)); return; }
+  if(!dynKey) return;
+  if(ct.length%16!==0) return; // raw already logged by the generic listener
   const frame=AES.ecbDecrypt(ct,dynKey); // zero-padded CAN frame(s)
-  if($("logAll").checked) log("← "+hex(frame));
-  // decode each 13-byte-ish CAN frame; a 16B block may hold one frame + padding
+  if($("logAll").checked) log("   decoded "+hex(frame));
   parseFrame(frame);
 }
 
