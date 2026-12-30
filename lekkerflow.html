@@ -77,7 +77,10 @@
       <h1>LekkerFlow</h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
-    <div style="margin-left:auto" class="pill"><span class="dot" id="statusDot"></span><span id="statusTxt">Disconnected</span></div>
+    <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+      <div class="pill"><span class="dot" id="statusDot"></span><span id="statusTxt">Disconnected</span></div>
+      <div class="pill">📡 frames: <b id="rxCount" style="color:var(--txt)">0</b></div>
+    </div>
   </header>
 
   <div class="card" id="connectCard">
@@ -208,7 +211,7 @@
     <div class="card">
       <h2>Raw CAN log</h2>
       <div id="log"></div>
-      <div class="row" style="margin-top:10px"><button id="btnClearLog">Clear</button><label class="pill"><input type="checkbox" id="logAll" style="margin:0 4px 0 0">log all frames</label></div>
+      <div class="row" style="margin-top:10px"><button id="btnClearLog">Clear</button><button id="btnPoll">Poll bike (read all)</button><label class="pill"><input type="checkbox" id="logAll" checked style="margin:0 4px 0 0">log all frames</label></div>
     </div>
   </div>
 
@@ -412,12 +415,15 @@ function onControl(ev){
   }
 }
 
+let rxCount=0;
 function onData(ev){
-  if(!dynKey)return;
   const ct=new Uint8Array(ev.target.value.buffer);
-  if(ct.length%16!==0)return;
+  rxCount++; const c=$("rxCount"); if(c)c.textContent=rxCount;
+  if(!dynKey){ log("← RX("+ct.length+"B) but no key yet"); return; }
+  if(ct.length%16!==0){ log("← RX unaligned "+ct.length+"B: "+hex(ct)); return; }
   const frame=AES.ecbDecrypt(ct,dynKey); // zero-padded CAN frame(s)
   if($("logAll").checked) log("← "+hex(frame));
+  // decode each 13-byte-ish CAN frame; a 16B block may hold one frame + padding
   parseFrame(frame);
 }
 
@@ -519,9 +525,21 @@ async function writeSpeed(){
 }
 async function readSpeed(){
   if(!dynKey)return;
-  // READ_CMD for MotorSpeedParameters: op=1
-  const frame=new Uint8Array([0x13,(0x02<<3)|0x01,0x32,0x03,0x00]);
-  await sendData(frame); log("→ read speed params");
+  for(let i=0;i<3;i++){ // READ_CMD for MotorSpeedParameters: op=1, retry a few times
+    const frame=new Uint8Array([0x13,(0x02<<3)|0x01,0x32,0x03,0x00]);
+    await sendData(frame); await new Promise(r=>setTimeout(r,250));
+  }
+  log("→ read speed params ×3");
+}
+
+// Actively request telemetry from controller (node 2) and battery (node 4),
+// in case the bike does not stream it unsolicited.
+async function pollBike(){
+  if(!dynKey){log("not connected");return;}
+  const rd=(target,cmd,sub)=>new Uint8Array([0x13,(target<<3)|0x01,cmd,sub,0x00]);
+  const reqs=[rd(2,0x32,0x01),rd(2,0x32,0x00),rd(2,0x32,0x03),rd(2,0x32,0x0c),
+              rd(4,0x34,0x00),rd(2,0x60,0x00)];
+  for(const f of reqs){ await sendData(f); log("→ poll "+hex(f)); await new Promise(r=>setTimeout(r,200)); }
 }
 
 function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null;
@@ -534,6 +552,7 @@ $("btnDisconnect").onclick=()=>{ if(device?.gatt?.connected)device.gatt.disconne
 $("btnWriteSpeed").onclick=writeSpeed;
 $("btnReadSpeed").onclick=readSpeed;
 $("btnClearLog").onclick=()=>$("log").textContent="";
+$("btnPoll").onclick=pollBike;
 (function initWheels(){ const s=$("inWheel"); WHEELS.filter(w=>w[0]!=="700c").forEach(w=>{
   const o=document.createElement("option");o.value=w[0];o.textContent=w[0]+'″';s.appendChild(o);});
   s.value="20"; })();
