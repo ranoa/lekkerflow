@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v17</title>
+<title>LekkerFlow v18</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v17</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v18</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -402,18 +402,27 @@ async function connect(){
     // seed yields the same session key every time and can trip replay protection).
     seed=crypto.getRandomValues(new Uint8Array(4));
     const server=await device.gatt.connect();
+    await sleep(300); // iOS/Bluefy: let the link settle before service discovery
     let svc;
-    try{ svc=await server.getPrimaryService(SERVICE); }
-    catch(e){
-      log("This device has no Bafang PairLink service — probably not your bike.");
+    for(let a=0;a<3 && !svc;a++){
+      try{ svc=await server.getPrimaryService(SERVICE); }
+      catch(e){ log("service discovery retry "+(a+1)+": "+e.message); await sleep(500); }
+    }
+    if(!svc){
+      log("No Bafang PairLink service found after 3 tries.");
       setStatus(false,"Wrong device");
       try{device.gatt.disconnect();}catch(_){}
       $("btnConnect").disabled=false;
-      alertLine("That device isn't a Bafang PairLink bike (no matching Bluetooth service). Tap Connect again and pick a different one — your bike may appear as a code like DX… or BF….");
+      alertLine("Couldn't find the bike's Bluetooth service. Make sure no other app or tab is already connected to the bike, then tap Connect again.");
       return;
     }
-    // --- DIAGNOSTIC: enumerate every characteristic and subscribe to all notifiers ---
-    const chars=await svc.getCharacteristics();
+    // enumerate characteristics; iOS sometimes needs them fetched one-by-one
+    let chars=[];
+    try{ chars=await svc.getCharacteristics(); }catch(e){ log("getCharacteristics failed: "+e.message); }
+    if(!chars || !chars.length){
+      log("fetching known characteristics individually (iOS fallback)…");
+      for(const u of [CH_TX,CH_RX,CH_CONTROL]){ try{ chars.push(await svc.getCharacteristic(u)); }catch(_){ } }
+    }
     writableChars.length=0;
     log("=== GATT: "+chars.length+" characteristics in vendor service ===");
     for(const ch of chars){
@@ -430,6 +439,7 @@ async function connect(){
       if(p.notify||p.indicate){
         try{
           await ch.startNotifications();
+          await sleep(120); // iOS: breathe between notification subscriptions
           const uid=ch.uuid.slice(0,8);
           ch.addEventListener("characteristicvaluechanged",ev=>{
             if(ch.uuid===CH_CONTROL){ onControl(ev); return; }
@@ -442,14 +452,22 @@ async function connect(){
         }catch(e){ log("  notify FAIL on "+ch.uuid.slice(0,8)+": "+e.message); }
       }
     }
+    if(!ctrlChar){ throw new Error("control characteristic (49d55e56) not found — can't handshake"); }
+    if(!rxChar){ log("⚠ RX telemetry characteristic not found — data may not stream"); }
     log("Connected. Starting handshake…");
-    // Step 1: hello on CONTROL channel (queued, fixed key, PKCS)
-    await sendCtrl([0x01,...seed]);
-    log("→ hello 01 "+hex(seed));
     setStatus(true,"Connected");
     $("btnConnect").disabled=true;$("btnDisconnect").disabled=false;
     $("dash").classList.remove("hidden");
-  }catch(e){ log("ERROR "+e.message); setStatus(false,"Disconnected"); }
+    // Step 1: hello on CONTROL channel (queued, fixed key, PKCS)
+    await sendCtrl([0x01,...seed]);
+    log("→ hello 01 "+hex(seed));
+  }catch(e){
+    log("ERROR "+e.message);
+    setStatus(false,"Error");
+    alertLine("Connection error: "+e.message+"  — tap Connect to try again.");
+    try{device?.gatt?.disconnect();}catch(_){}
+    $("btnConnect").disabled=false;$("btnDisconnect").disabled=true;
+  }
 }
 
 // Control channel uses the FIXED key with PKCS padding — queued like everything else.
