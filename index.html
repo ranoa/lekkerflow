@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v30</title>
+<title>LekkerFlow v31</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v30</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v31</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -602,7 +602,10 @@ function onReady(){
 // The app must stream a keepalive (~5 Hz) or the bike goes quiet.
 function startKeepalive(){
   stopKeepalive();
-  kaTimer=setInterval(()=>{ if(dynKey && gattPending<2) sendData(new Uint8Array([0x13,0xf8,0x3d,0x05,0x01,0x00])); },200);
+  // hold off keepalive while a multi-frame block transfer is live, so our per-frame
+  // ACKs go out immediately instead of queuing behind keepalives (that delay stalled
+  // every block read after sequence-0 and drew ERROR_ACKs from the controller).
+  kaTimer=setInterval(()=>{ if(dynKey && gattPending<2 && Date.now()-lastMfMs>700) sendData(new Uint8Array([0x13,0xf8,0x3d,0x05,0x01,0x00])); },200);
 }
 function stopKeepalive(){ if(kaTimer){clearInterval(kaTimer);kaTimer=null;} }
 
@@ -629,11 +632,16 @@ function onData(ev){
 // op = b1&7: 4=START(carries length), 5=DATA, 6=END. Each frame MUST be ACKed
 // with a NORMAL_ACK (op 2) or the controller won't send the next one — that ACK
 // is exactly what the old scan was missing, so only the length header ever arrived.
-let mfBuf={};
+let mfBuf={}, lastMfMs=0;
 function handleMultiframe(f){
   if(f.length<5) return false;
   const src=f[0]&0x1f, op=f[1]&0x07, cmd=f[2], sub=f[3], dlc=f[4];
+  if(op===3){ // ERROR_ACK — controller rejected something; log it, don't treat as data
+    const ln="  ⚠ ERROR_ACK src"+src+" cmd"+cmd.toString(16)+" sub"+("0"+sub.toString(16)).slice(-2);
+    if(dumpParams) log(ln); if(scanCap) scanCap.push(ln); return true;
+  }
   if(op!==4 && op!==5 && op!==6) return false;
+  lastMfMs=Date.now();                 // pause keepalive so the ACK below isn't queued behind it
   const data=f.subarray(5,5+dlc);
   sendData(new Uint8Array([0x13,(src<<3)|0x02,cmd,sub,0x01,0x00])); // NORMAL_ACK back to source
   if(op===4){ mfBuf[src]={cmd,sub,bytes:[],len:data[0]||0}; }        // START: payload is the length; discard
