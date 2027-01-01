@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v25</title>
+<title>LekkerFlow v26</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v25</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v26</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -173,6 +173,7 @@
         <button type="button" id="tExpJson" style="flex:1">⬇ JSON</button>
       </div>
       <div class="mini" id="tStatus" style="margin-top:8px">Not recording. Start a ride to log speed, power &amp; efficiency.</div>
+      <canvas id="routeMap" width="600" height="220" style="width:100%;height:auto;margin-top:10px;border:1px solid var(--line);border-radius:10px;background:#0a1016;display:none"></canvas>
     </div>
 
     <!-- CONTROLS -->
@@ -208,8 +209,26 @@
       </div>
       <label class="field" for="inWheel">Wheel diameter</label>
       <select id="inWheel"></select>
-      <label class="field" for="inCirc">Wheel circumference (mm) — edit for GPS-accurate speed</label>
-      <input type="number" id="inCirc" min="400" max="2510" step="1" value="2200">
+      <label class="field" for="inCirc">Your <b>real</b> wheel circumference (mm) — true size, for GPS-accurate speed</label>
+      <input type="number" id="inCirc" min="400" max="2510" step="1" value="2258">
+
+      <div style="border-top:1px solid var(--line);padding-top:12px;margin-top:14px">
+        <div class="mini" style="font-weight:700;color:var(--accent)">Derestriction (wheel-circumference method)</div>
+        <div class="mini" style="margin:4px 0 8px">Tells the controller a <i>smaller</i> wheel so it keeps assisting past its ~30&nbsp;km/h cutoff — the software version of a SpeedBox dongle. The app corrects the speed it shows you back to true (GPS-matched).</div>
+        <label class="field" for="inDerestrict">Derestriction amount</label>
+        <select id="inDerestrict">
+          <option value="1">Off — stock wheel</option>
+          <option value="1.25">1.25× (≈ +25%)</option>
+          <option value="1.5">1.5× (≈ +50%)</option>
+          <option value="1.75">1.75× (≈ +75%)</option>
+          <option value="2">2.0× (≈ double)</option>
+        </select>
+        <div class="mini" id="deInfo" style="margin-top:8px">&nbsp;</div>
+        <div class="row" style="margin-top:8px">
+          <button class="primary" id="btnDerestrict" disabled>Apply derestriction</button>
+          <button type="button" id="btnDerestrictOff" disabled>Remove</button>
+        </div>
+      </div>
 
       <div class="row" style="margin-top:14px">
         <button class="primary" id="btnWriteSpeed" disabled>Write speed settings to motor</button>
@@ -544,6 +563,7 @@ function onReady(){
   setStatus(true,"Ready");
   $("btnWriteSpeed").disabled=false;$("btnReadSpeed").disabled=false;$("btnFlashTest").disabled=false;
   $("btnReadTuning").disabled=false;$("btnReset").disabled=false;
+  $("btnDerestrict").disabled=false;$("btnDerestrictOff").disabled=false;
   startKeepalive();
   tele.pasRaw=null;            // force the next mode frame to count as a change (re-applies auto on reconnect)
   setTimeout(readSpeed,400);   // pull the real limit fast so the tile doesn't sit on the default
@@ -588,7 +608,7 @@ function parseFrame(f){
       tele.speed=(d(0)|(d(1)<<8))/100;
       tele.current=(d(2)|(d(3)<<8))/100;
       tele.voltage=(d(4)|(d(5)<<8))/100;
-      $("mSpeed").textContent=tele.speed.toFixed(1);
+      $("mSpeed").textContent=trueSpeed().toFixed(1); // app-side derestriction correction
       $("mCurrent").textContent=tele.current.toFixed(1)+" A";
       $("mBattV").textContent=tele.voltage.toFixed(1)+" V";
       $("mPower").textContent=Math.max(0,Math.round(tele.voltage*tele.current));
@@ -605,7 +625,9 @@ function parseFrame(f){
       $("sLimit").textContent=lim.toFixed(0);
       $("sWheel").textContent=guessWheel(circ);
       if(document.activeElement!==$("inLimit")){ $("inLimit").value=lim.toFixed(1); if(typeof markPreset==="function")markPreset(); }
-      if(circ && !circTouched && document.activeElement!==$("inCirc")) $("inCirc").value=circ;
+      // NOTE: do NOT copy the bike's programmed circ into inCirc — inCirc holds your REAL wheel size.
+      // The bike's programmed value is what we derestrict; speedFactor() uses both to correct the display.
+      if(typeof updateDeInfo==="function") updateDeInfo();
       break; }
     case 0x320c:{ const n=d(0); if([3,4,5,9].includes(n)){tele.pasNum=n;$("sPasNum").textContent=n;renderPas();} break; }
     case 0x3206:{ const lv=d(0); if(lv!==tele.pasRaw){ tele.pasRaw=lv; log("⚙ assist mode code = 0x"+("0"+lv.toString(16)).slice(-2)); applyModeSpeed(lv); } markPas(); break; }
@@ -720,7 +742,7 @@ function showLimit(lim){
 async function writeLimit(lim){
   if(!dynKey)return;
   const code=tele.wheelCode || WHEELS.find(w=>w[0]===$("inWheel").value)?.[1] || [0xc0,0x01];
-  const circ=parseInt($("inCirc").value) || tele.circ || 2249;
+  const circ=programmedCircVal(); // derestriction shrinks this below the real wheel size
   const v=Math.round(lim*100);
   // MotorSpeedParameters write → DRIVE_UNIT (node 2), op=WRITE(0): b1=(2<<3)|0=0x10
   const frame=new Uint8Array([0x13,0x10,0x32,0x03,0x06, v&0xff,(v>>8)&0xff, code[0],code[1], circ&0xff,(circ>>8)&0xff]);
@@ -764,7 +786,9 @@ async function resetFactory(){
   const frame=new Uint8Array([0x13,0x10,0x32,0x03,0x06, v&0xff,(v>>8)&0xff, FACTORY.code[0],FACTORY.code[1], FACTORY.circ&0xff,(FACTORY.circ>>8)&0xff]);
   await sendData(frame);
   log("↩ RESET to factory (25 km/h, 2249 mm)  "+hex(frame));
-  circTouched=false; $("inLimit").value="25"; $("inCirc").value=String(FACTORY.circ); markPreset();
+  circTouched=false; $("inLimit").value="25"; markPreset();
+  $("inDerestrict").value="1"; if(typeof updateDeInfo==="function")updateDeInfo(); // derestriction off
+  try{localStorage.removeItem("lf_derestrict");}catch(e){}
   setTimeout(readSpeed,600);
 }
 async function pollBike(){
@@ -831,7 +855,7 @@ function tripTick(){
   const now=Date.now();
   // live "now" line updates every second whether or not we're recording
   const fresh = dynKey && (now-(tele.lastRxMs||0) < 3000);
-  const spd = fresh ? Math.max(0,tele.speed||0) : 0;
+  const spd = fresh ? Math.max(0,trueSpeed()) : 0; // derestriction-corrected true speed
   const pw  = fresh ? Math.max(0,(tele.voltage||0)*(tele.current||0)) : 0;
   $("tNow").textContent = dynKey ? ("now: "+spd.toFixed(1)+" km/h · "+Math.round(pw)+" W")
                                  : "now: — (connect the bike)";
@@ -847,11 +871,13 @@ function tripTick(){
   const b=curBatt(); if(b!=null){ if(trip.startBatt==null)trip.startBatt=b; trip.lastBatt=b; }
   const row={ el:Math.round((now-trip.startMs)/1000), t:new Date(now).toISOString(),
     spd:+spd.toFixed(2), pw:Math.round(pw), v:+(tele.voltage||0).toFixed(1),
-    i:+(tele.current||0).toFixed(2), batt:(b==null?"":b), mode:(tele.pasRaw==null?"":tele.pasRaw) };
+    i:+(tele.current||0).toFixed(2), batt:(b==null?"":b), mode:(tele.pasRaw==null?"":tele.pasRaw),
+    factor:+speedFactor().toFixed(3) };
   if(trip.lastFix && now-trip.lastFix.ms<6000){ row.lat=trip.lastFix.lat; row.lon=trip.lastFix.lon; row.alt=trip.lastFix.alt; }
   trip.samples.push(row);
   if(trip.samples.length%10===0) persistTrip();
   renderTrip();
+  if(trip.gps.length!==trip._drawn){ trip._drawn=trip.gps.length; drawRoute(); }
 }
 function renderTrip(){
   if(trip.dist<1){ $("tDist").textContent=Math.round(trip.dist*1000); $("tDistU").textContent="m"; }
@@ -936,8 +962,8 @@ function tripSummary(){ const movH=trip.movingMs/3600000; return {
   battery_used_pct:(trip.startBatt!=null&&trip.lastBatt!=null)?(trip.startBatt-trip.lastBatt):null }; }
 function exportCsv(){
   if(!trip.samples.length){ alertLine("Nothing recorded yet — tap Start ride first."); return; }
-  const head="elapsed_s,time_iso,speed_kmh,power_w,voltage_v,current_a,battery_pct,mode,lat,lon,alt_m";
-  const lines=trip.samples.map(r=>[r.el,r.t,r.spd,r.pw,r.v,r.i,r.batt,r.mode,r.lat??"",r.lon??"",r.alt??""].join(","));
+  const head="elapsed_s,time_iso,speed_kmh,power_w,voltage_v,current_a,battery_pct,mode,wheel_factor,lat,lon,alt_m";
+  const lines=trip.samples.map(r=>[r.el,r.t,r.spd,r.pw,r.v,r.i,r.batt,r.mode,r.factor??"",r.lat??"",r.lon??"",r.alt??""].join(","));
   exportFile("lekker-ride-"+stamp()+".csv", head+"\n"+lines.join("\n"), "text/csv");
 }
 function exportJson(){ exportFile("lekker-ride-"+stamp()+".json", JSON.stringify({summary:tripSummary(),samples:trip.samples,gps:trip.gps},null,1), "application/json"); }
@@ -950,8 +976,79 @@ function exportGpx(){
 }
 $("tExpCsv").onclick=exportCsv; $("tExpGpx").onclick=exportGpx; $("tExpJson").onclick=exportJson;
 
+// ---- route map (self-contained canvas; no tiles/keys, works offline) ----
+function drawRoute(){
+  const cv=$("routeMap"); if(!cv) return;
+  const pts=trip.gps;
+  if(!pts || pts.length<2){ cv.style.display="none"; return; }
+  cv.style.display="block";
+  const ctx=cv.getContext("2d"), W=cv.width, H=cv.height, pad=18;
+  const lats=pts.map(p=>p.lat), lons=pts.map(p=>p.lon);
+  const minLat=Math.min(...lats),maxLat=Math.max(...lats),minLon=Math.min(...lons),maxLon=Math.max(...lons);
+  const kx=Math.cos(((minLat+maxLat)/2)*Math.PI/180);
+  const spanX=Math.max(1e-9,(maxLon-minLon)*kx), spanY=Math.max(1e-9,(maxLat-minLat));
+  const s=Math.min((W-2*pad)/spanX,(H-2*pad)/spanY);
+  const offX=(W-spanX*s)/2, offY=(H-spanY*s)/2;
+  const X=lon=>offX+(lon-minLon)*kx*s, Y=lat=>H-(offY+(lat-minLat)*s); // north up
+  ctx.clearRect(0,0,W,H);
+  ctx.lineWidth=3; ctx.strokeStyle="#38bdf8"; ctx.lineJoin="round"; ctx.lineCap="round";
+  ctx.beginPath(); pts.forEach((p,i)=>{ const x=X(p.lon),y=Y(p.lat); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.stroke();
+  const dot=(p,c)=>{ ctx.fillStyle=c; ctx.beginPath(); ctx.arc(X(p.lon),Y(p.lat),5,0,7); ctx.fill(); };
+  dot(pts[0],"#22c55e"); dot(pts[pts.length-1],"#ef4444");
+  ctx.fillStyle="#9fb3c8"; ctx.font="12px system-ui";
+  ctx.fillText("▲ start  ● end · "+(trip.gpsDist>0?trip.gpsDist.toFixed(2)+" km":""),8,16);
+}
+
+/* ---- Derestriction (wheel-circumference method) + app-side speed correction ---- */
+function realCircVal(){ const n=parseInt($("inCirc").value); return (n>=400&&n<=2510)?n:2249; }
+function derestrictD(){ return parseFloat($("inDerestrict").value)||1; }
+function programmedCircVal(){ return Math.max(400,Math.min(2510, Math.round(realCircVal()/derestrictD()))); }
+// The bike reports the circ it's actually running (tele.circ). True speed = reported × (real / programmed).
+function speedFactor(){ const prog=tele.circ||realCircVal(); const f=realCircVal()/prog; return (isFinite(f)&&f>0.2&&f<6)?f:1; }
+function trueSpeed(){ return (tele.speed||0)*speedFactor(); }
+function updateDeInfo(){
+  const D=derestrictD(), prog=programmedCircVal(), real=realCircVal(), effD=real/prog;
+  const running=(tele.circ? (real/tele.circ):1);
+  let t;
+  if(D<=1){ t="Off — bike uses your real wheel ("+real+" mm). Speed shown as-is."; }
+  else { t="Will program <b>"+prog+" mm</b> (real "+real+" mm). App shows true speed ×"+effD.toFixed(2)+
+         " — if the cutoff is ~30, expect ≈ <b>"+Math.round(30*effD)+" km/h</b>."; }
+  if(tele.circ && Math.abs(running-1)>0.03) t+=" <span style='color:var(--accent)'>Live: bike running "+tele.circ+" mm → correcting ×"+running.toFixed(2)+".</span>";
+  $("deInfo").innerHTML=t;
+}
+$("inDerestrict").onchange=updateDeInfo;
+$("inCirc").addEventListener("input",updateDeInfo);
+try{ const d=localStorage.getItem("lf_derestrict"); if(d) $("inDerestrict").value=d; }catch(e){}
+try{ const rc=localStorage.getItem("lf_realcirc"); if(rc) $("inCirc").value=rc; }catch(e){}
+$("inCirc").addEventListener("change",()=>{ try{localStorage.setItem("lf_realcirc",$("inCirc").value);}catch(e){} });
+
+async function applyDerestrict(){
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  const D=derestrictD();
+  if(D<=1){ alertLine("Pick a derestriction amount above Off first."); return; }
+  const lim=Math.max(parseFloat($("inLimit").value)||60, 50); // keep stored limit high so it isn't the bottleneck
+  try{ localStorage.setItem("lf_derestrict",$("inDerestrict").value); localStorage.setItem("lf_realcirc",$("inCirc").value); }catch(e){}
+  await writeLimit(lim); // writeLimit programs programmedCircVal()
+  setTimeout(readSpeed,600);
+  log("→ derestriction ×"+(realCircVal()/programmedCircVal()).toFixed(2)+" — programmed "+programmedCircVal()+" mm, limit "+lim);
+  alertLine("Derestriction written (programmed "+programmedCircVal()+" mm). Ride to test — the app now shows your true, corrected speed. It reverts on a full power-off; just re-apply.");
+}
+async function removeDerestrict(){
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  $("inDerestrict").value="1"; updateDeInfo();
+  try{ localStorage.removeItem("lf_derestrict"); }catch(e){}
+  await writeLimit(25); // D=1 now, so programmed circ = your real wheel
+  setTimeout(readSpeed,600);
+  log("→ derestriction removed (real wheel restored)");
+  alertLine("Derestriction removed — back to your real wheel & 25 km/h.");
+}
+$("btnDerestrict").onclick=applyDerestrict;
+$("btnDerestrictOff").onclick=removeDerestrict;
+updateDeInfo();
+
 setInterval(tripTick,1000);
 restoreTrip();
+drawRoute();
 $("btnClearLog").onclick=()=>$("log").textContent="";
 $("btnPoll").onclick=pollBike;
 $("btnFlashTest").onclick=flashTest;
