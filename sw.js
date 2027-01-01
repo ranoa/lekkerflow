@@ -1,5 +1,5 @@
 // LekkerFlow service worker — cache the app so it opens offline once installed.
-const CACHE = "lekkerflow-v24";
+const CACHE = "lekkerflow-v25";
 const ASSETS = [
   "./",
   "./index.html",

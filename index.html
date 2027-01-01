@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v24</title>
+<title>LekkerFlow v25</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v24</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v25</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -147,7 +147,7 @@
     <div class="card">
       <h2>Trip computer</h2>
       <div class="grid">
-        <div class="metric"><div class="lbl">Distance</div><div class="val"><span id="tDist">0.00</span><span class="u">km</span></div>
+        <div class="metric"><div class="lbl">Distance</div><div class="val"><span id="tDist">0</span><span class="u" id="tDistU">m</span></div>
           <div class="mini" id="tGpsDist" style="margin-top:6px">&nbsp;</div></div>
         <div class="metric"><div class="lbl">Ride time</div><div class="val" style="font-size:22px"><span id="tTime">0:00</span></div>
           <div class="mini" id="tTimeTot" style="margin-top:6px">moving</div></div>
@@ -160,6 +160,7 @@
         <div class="metric"><div class="lbl">Efficiency</div><div class="val" style="font-size:22px"><span id="tEff">–</span><span class="u">Wh/km</span></div>
           <div class="mini" id="tRangeEff" style="margin-top:6px">range –</div></div>
       </div>
+      <div class="mini" id="tNow" style="margin-top:8px;font-size:14px;color:var(--accent)">now: 0.0 km/h · 0 W</div>
       <div class="row" style="margin-top:10px;gap:8px">
         <button class="primary" id="tStart" style="flex:2">▶ Start ride</button>
         <button type="button" id="tReset" style="flex:1">Reset</button>
@@ -827,13 +828,16 @@ function fmtTime(s){ s=Math.max(0,Math.round(s)); const h=Math.floor(s/3600),m=M
   return h ? h+":"+String(m).padStart(2,"0")+":"+String(ss).padStart(2,"0") : m+":"+String(ss).padStart(2,"0"); }
 
 function tripTick(){
-  if(!trip.recording) return;
-  const now=Date.now(); const dt=Math.min(5,(now-trip.lastMs)/1000); trip.lastMs=now;
-  if(dt<=0) return;
-  // only integrate when telemetry is actually arriving, so a disconnect/stall adds nothing
+  const now=Date.now();
+  // live "now" line updates every second whether or not we're recording
   const fresh = dynKey && (now-(tele.lastRxMs||0) < 3000);
   const spd = fresh ? Math.max(0,tele.speed||0) : 0;
   const pw  = fresh ? Math.max(0,(tele.voltage||0)*(tele.current||0)) : 0;
+  $("tNow").textContent = dynKey ? ("now: "+spd.toFixed(1)+" km/h · "+Math.round(pw)+" W")
+                                 : "now: — (connect the bike)";
+  if(!trip.recording){ trip.lastMs=now; return; }
+  const dt=Math.min(5,(now-trip.lastMs)/1000); trip.lastMs=now;
+  if(dt<=0) return;
   trip.totalMs += dt*1000;
   trip.dist    += spd*(dt/3600);
   trip.wh      += pw*(dt/3600);
@@ -850,7 +854,8 @@ function tripTick(){
   renderTrip();
 }
 function renderTrip(){
-  $("tDist").textContent = trip.dist.toFixed(2);
+  if(trip.dist<1){ $("tDist").textContent=Math.round(trip.dist*1000); $("tDistU").textContent="m"; }
+  else { $("tDist").textContent=trip.dist.toFixed(2); $("tDistU").textContent="km"; }
   $("tTime").textContent = fmtTime(trip.movingMs/1000);
   $("tTimeTot").textContent = "total "+fmtTime(trip.totalMs/1000);
   const movH=trip.movingMs/3600000;
