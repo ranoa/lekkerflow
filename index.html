@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v28</title>
+<title>LekkerFlow v29</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v28</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v29</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -610,9 +610,53 @@ function onData(ev){
   while(o+5<=buf.length){
     const dlc=buf[o+4];
     if(o+5+dlc>buf.length) break;
-    parseFrame(buf.subarray(o,o+5+dlc));
+    const fr=buf.subarray(o,o+5+dlc);
+    if(!handleMultiframe(fr)) parseFrame(fr);
     o+=5+dlc;
   }
+}
+
+// Multi-frame block transfer (64-byte controller parameter blocks).
+// op = b1&7: 4=START(carries length), 5=DATA, 6=END. Each frame MUST be ACKed
+// with a NORMAL_ACK (op 2) or the controller won't send the next one — that ACK
+// is exactly what the old scan was missing, so only the length header ever arrived.
+let mfBuf={};
+function handleMultiframe(f){
+  if(f.length<5) return false;
+  const src=f[0]&0x1f, op=f[1]&0x07, cmd=f[2], sub=f[3], dlc=f[4];
+  if(op!==4 && op!==5 && op!==6) return false;
+  const data=f.subarray(5,5+dlc);
+  sendData(new Uint8Array([0x13,(src<<3)|0x02,cmd,sub,0x01,0x00])); // NORMAL_ACK back to source
+  if(op===4){ mfBuf[src]={cmd,sub,bytes:[],len:data[0]||0}; }        // START: payload is the length; discard
+  else {
+    const st=mfBuf[src];
+    if(st){ for(const b of data) st.bytes.push(b);
+      if(op===6){ finalizeBlock(src,st); delete mfBuf[src]; } }
+  }
+  if(scanCap) scanCap.push("  MF op"+op+" src"+src+" cmd"+cmd.toString(16)+" sub"+("0"+sub.toString(16)).slice(-2)+" ["+hex(data)+"]");
+  return true;
+}
+function finalizeBlock(src,st){
+  const b=st.bytes, id=("000"+(((st.cmd<<8)|st.sub)).toString(16)).slice(-4);
+  const line="★ BLOCK "+id+" from node "+src+" ("+b.length+"B): "+b.map(x=>("0"+x.toString(16)).slice(-2)).join(" ");
+  log(line); if(scanCap) scanCap.push(line);
+  decodeBlock(st.cmd,st.sub,b);
+}
+function decodeBlock(cmd,sub,b){
+  const u=i=>b[i]??0, le=i=>((b[i]??0)|((b[i+1]??0)<<8)), out=[];
+  if(b.length>=64){ const ck=b.slice(0,63).reduce((s,x)=>(s+x)&0xff,0);
+    out.push("checksum byte63="+u(63)+" computed="+ck+(ck===u(63)?" ✓":" ✗")); }
+  if(cmd===0x60 && (sub===0x06||sub===0x11)){ // Parameter1 / params layout
+    out.push("★ Speed-limited flag (off36) = "+u(36)+(u(36)?"  (ON — limiter enforced)":"  (OFF)"));
+    let cur=[],spd=[]; for(let i=0;i<9;i++){cur.push(u(40+i));spd.push(u(49+i));}
+    out.push("★ per-level current% (40-48) = ["+cur.join(",")+"]");
+    out.push("★ per-level SPEED%   (49-57) = ["+spd.join(",")+"]");
+    out.push("system_voltage(0)="+u(0)+" current_limit(1)="+u(1)+" displayless(58)="+u(58));
+  }
+  if(cmd===0x60 && sub===0x18){ // Do-it-yourself absolute caps
+    out.push("★ abs speed cap1 (4-5) = "+(le(4)/10).toFixed(1)+" km/h · cap2 (8-9) = "+(le(8)/10).toFixed(1)+" km/h");
+  }
+  for(const l of out){ log("   ⚙ "+l); if(scanCap) scanCap.push("   ⚙ "+l); }
 }
 
 function u16(f,i){return f[i]|(f[i+1]<<8);}
@@ -855,15 +899,18 @@ async function deepScan(){
   const prevLogAll=$("logAll").checked; $("logAll").checked=true;
   dumpParams=true; scanCap=[]; scanCap.push("LekkerFlow deep scan "+new Date().toISOString());
   scanCap.push("wheelCode="+hex(tele.wheelCode||[])+" circ="+tele.circ+" speedLimit="+tele.speedLimit);
-  log("=== DEEP SCAN: controller parameter blocks — hold on ~20s ===");
+  log("=== DEEP SCAN: pulling controller parameter blocks (multi-frame) — hold ~25s ===");
   const rd=(target,cmd,sub)=>new Uint8Array([0x13,(target<<3)|0x01,cmd,sub,0x00]);
+  // one READ per block; the ACK-driven multiframe handler streams the full 64 bytes.
   const blocks=[[0x60,0x06,"6006 params"],[0x60,0x11,"6011 per-level table"],[0x60,0x12,"6012 torque"],
-    [0x60,0x13,"6013"],[0x60,0x14,"6014"],[0x60,0x15,"6015"],[0x60,0x16,"6016"],[0x60,0x17,"6017 mountain"],
-    [0x60,0x18,"6018 abs speed cap"],[0x62,0x15,"6215 features"],[0x37,0x00,"3700 lock"]];
+    [0x60,0x17,"6017"],[0x60,0x18,"6018 abs speed cap"]];
   for(const [c,s,name] of blocks){
+    mfBuf={}; // clear any stuck transfer before each block
     log("--- read "+name+" ---"); scanCap.push("--- "+name+" (cmd "+c.toString(16)+" sub "+("0"+s.toString(16)).slice(-2)+") ---");
-    for(let i=0;i<3;i++){ await sendData(rd(2,c,s)); await sleep(500); }
-    await sleep(300);
+    await sendData(rd(2,c,s));
+    await sleep(2500);                              // let START→ACK→DATA→…→END complete
+    if(mfBuf[2]){ await sleep(1500); }              // still mid-transfer? give it longer
+    else { await sendData(rd(2,c,s)); await sleep(1500); } // nothing came — retry once
   }
   await sleep(600);
   dumpParams=false; $("logAll").checked=prevLogAll;
