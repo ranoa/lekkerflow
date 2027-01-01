@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v21</title>
+<title>LekkerFlow v22</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v21</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v22</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -338,6 +338,9 @@ const CH_TX      = "49d5571c-76b1-11e9-8f9e-2a86e4085a59"; // phone -> bike
 const CH_RX      = "49d5571d-76b1-11e9-8f9e-2a86e4085a59"; // bike  -> phone
 const CH_CONTROL = "49d55e56-76b1-11e9-8f9e-2a86e4085a59"; // handshake
 const FIXED_KEY  = new TextEncoder().encode("bafangOTAcontrol"); // 16 bytes
+// iOS/Bluefy returns characteristic UUIDs in UPPERCASE; desktop Chrome lowercase.
+// Always compare case-insensitively.
+const ueq=(a,b)=>String(a).toLowerCase()===String(b).toLowerCase();
 const DYNC_RAND1 = new Uint8Array([0x44,0x33,0x11,0x11]);
 
 // assist-level -> controller value tables
@@ -424,10 +427,10 @@ async function connect(){
     for(let a=0;a<6;a++){
       try{ chars=await svc.getCharacteristics(); }catch(e){ chars=[]; }
       for(const u of [CH_TX,CH_RX,CH_CONTROL]){
-        if(chars.find(x=>x.uuid===u)) continue;
+        if(chars.find(x=>ueq(x.uuid,u))) continue;
         try{ const c=await svc.getCharacteristic(u); if(c) chars.push(c); }catch(_){}
       }
-      if(chars.find(x=>x.uuid===CH_CONTROL)) break;
+      if(chars.find(x=>ueq(x.uuid,CH_CONTROL))) break;
       log("control characteristic not visible yet — retry "+(a+1)+"/6");
       await sleep(700);
       try{ svc=await server.getPrimaryService(SERVICE); }catch(_){}
@@ -441,9 +444,9 @@ async function connect(){
                    p.writeWithoutResponse&&"writeNR",p.read&&"read"].filter(Boolean).join(",");
       log("  "+ch.uuid.slice(0,8)+"  ["+flags+"]");
       // keep references to the known roles
-      if(ch.uuid===CH_TX)txChar=ch;
-      if(ch.uuid===CH_CONTROL)ctrlChar=ch;
-      if(ch.uuid===CH_RX)rxChar=ch;
+      if(ueq(ch.uuid,CH_TX))txChar=ch;
+      if(ueq(ch.uuid,CH_CONTROL))ctrlChar=ch;
+      if(ueq(ch.uuid,CH_RX))rxChar=ch;
       // subscribe to EVERY notify/indicate characteristic so we catch telemetry
       if(p.notify||p.indicate){
         try{
@@ -451,11 +454,11 @@ async function connect(){
           await sleep(120); // iOS: breathe between notification subscriptions
           const uid=ch.uuid.slice(0,8);
           ch.addEventListener("characteristicvaluechanged",ev=>{
-            if(ch.uuid===CH_CONTROL){ onControl(ev); return; }
+            if(ueq(ch.uuid,CH_CONTROL)){ onControl(ev); return; }
             const raw=new Uint8Array(ev.target.value.buffer);
             rxCount++; const c=$("rxCount"); if(c)c.textContent=rxCount;
             if($("logAll").checked) log("← ["+uid+"] "+raw.length+"B "+hex(raw));
-            if(ch.uuid===CH_RX) onData(ev); // decode the known data channel
+            if(ueq(ch.uuid,CH_RX)) onData(ev); // decode the known data channel
           });
           log("  subscribed → "+ch.uuid.slice(0,8));
         }catch(e){ log("  notify FAIL on "+ch.uuid.slice(0,8)+": "+e.message); }
