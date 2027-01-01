@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v9</title>
+<title>LekkerFlow v10</title>
 <meta name="claude:search" content="A standalone Web Bluetooth control panel for Lekker e-bikes that use a Bafang CAN motor over the PairLink BLE bridge, the same hardware the old SwiftFlow / Bafang Go app talked to. It connects to the bike, decrypts live telemetry (speed, battery, BMS health, range), and lets the rider change assist level, lights, Sport/Eco and the speed limit. Resembles a bike dashboard or diagnostic tuning tool.">
 <style>
   :root{
@@ -76,7 +76,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v9</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v10</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -224,7 +224,7 @@
     <div class="card">
       <h2>Raw CAN log</h2>
       <div id="log"></div>
-      <div class="row" style="margin-top:10px"><button id="btnClearLog">Clear</button><button id="btnPoll">Poll bike (read all)</button><label class="pill"><input type="checkbox" id="logAll" checked style="margin:0 4px 0 0">log all frames</label></div>
+      <div class="row" style="margin-top:10px"><button id="btnClearLog">Clear</button><button id="btnPoll">Poll bike (read all)</button><label class="pill"><input type="checkbox" id="logAll" style="margin:0 4px 0 0">log all frames (for debugging)</label></div>
     </div>
   </div>
 
@@ -419,7 +419,7 @@ async function connect(){
             if(ch.uuid===CH_CONTROL){ onControl(ev); return; }
             const raw=new Uint8Array(ev.target.value.buffer);
             rxCount++; const c=$("rxCount"); if(c)c.textContent=rxCount;
-            log("← ["+uid+"] "+raw.length+"B "+hex(raw));
+            if($("logAll").checked) log("← ["+uid+"] "+raw.length+"B "+hex(raw));
             if(ch.uuid===CH_RX) onData(ev); // decode the known data channel
           });
           log("  subscribed → "+ch.uuid.slice(0,8));
