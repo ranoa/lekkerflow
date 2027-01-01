@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v29</title>
+<title>LekkerFlow v30</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v29</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v30</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -251,7 +251,15 @@
       <div class="row" style="margin-top:8px">
         <button class="primary" id="btnDeepScan" disabled>🔬 Deep scan (find the real speed cap)</button>
       </div>
-      <div class="mini" style="margin-top:4px">Reads the controller's hidden parameter blocks (per-level speed-limit table 0x6011, absolute cap 0x6018) and exports them as a file to send back. This is how we locate the locked cutoff.</div>
+      <div class="mini" style="margin-top:4px">Reads the controller's hidden parameter blocks (per-level speed-limit table 0x6011, absolute cap 0x6018). When it finishes, the full capture appears below — tap <b>Copy</b> and paste it back. This is how we locate the locked cutoff.</div>
+      <div id="scanResult" class="hidden" style="margin-top:10px">
+        <div class="row" style="align-items:center;gap:8px">
+          <button class="primary" id="btnCopyScan">📋 Copy scan</button>
+          <button id="btnShareScan">⬆ Share / download file</button>
+          <span id="scanCopyMsg" class="mini"></span>
+        </div>
+        <textarea id="scanText" readonly spellcheck="false" style="width:100%;height:180px;margin-top:8px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:pre;overflow:auto;background:#0b0f14;color:#cfe;border:1px solid var(--line);border-radius:8px;padding:8px"></textarea>
+      </div>
       <div class="row" style="margin-top:8px">
         <button id="btnReadTuning" disabled>Read tuning params (for per-level tuning)</button>
         <button id="btnReset" disabled>↩ Reset to factory (25 km/h)</button>
@@ -440,6 +448,7 @@ const hex=a=>Array.from(a,b=>b.toString(16).padStart(2,"0")).join(" ");
 function alertLine(t){const m=$("msg");m.textContent=t;m.classList.remove("hidden");}
 function clearLine(){$("msg").classList.add("hidden");}
 let scanCap=null; // when an array, log() also appends here (for the exportable deep-scan capture)
+let lastScanText=""; // full text of the last deep scan, for the Copy / Share buttons
 function log(msg){const el=$("log");el.textContent=(new Date().toLocaleTimeString()+"  "+msg+"\n"+el.textContent).slice(0,8000); if(scanCap)scanCap.push(msg);}
 function setStatus(on,txt){$("statusDot").classList.toggle("on",on);$("statusTxt").textContent=txt;}
 
@@ -914,10 +923,16 @@ async function deepScan(){
   }
   await sleep(600);
   dumpParams=false; $("logAll").checked=prevLogAll;
-  const text=scanCap.join("\n"); scanCap=null;
-  log("=== DEEP SCAN done — sending the capture file ===");
-  exportFile("lekker-paramscan-"+new Date().toISOString().slice(0,16).replace(/[:T]/g,"-")+".txt", text, "text/plain");
-  alertLine("Deep scan saved — share the .txt file back so I can find the cap. (Also visible in the log above.)");
+  const keyLines=scanCap.filter(l=>l.startsWith("★ BLOCK")||l.includes(" MF op")||l.startsWith("   ⚙"));
+  const nKey=keyLines.length;
+  const summary="===== DECODED SUMMARY ("+nKey+" lines) =====\n"+(nKey?keyLines.join("\n"):"(no 0x60 parameter blocks streamed back)")+"\n\n===== FULL CAPTURE =====\n";
+  lastScanText=summary+scanCap.join("\n"); scanCap=null;
+  log("=== DEEP SCAN done — capture ready below (tap Copy or Share) ===");
+  // show in a copyable textarea + buttons; the file save must come from a fresh
+  // tap (iOS only allows downloads/shares tied to a live gesture), so don't auto-fire it.
+  $("scanText").value=lastScanText; $("scanResult").classList.remove("hidden");
+  $("scanText").scrollIntoView({behavior:"smooth",block:"center"});
+  $("scanCopyMsg").textContent=nKey?("captured "+nKey+" block/decoder lines — Copy or Share it to me"):"no 0x60 blocks came back — send it anyway";
 }
 
 function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null; stopKeepalive();
@@ -934,6 +949,16 @@ $("btnWriteSpeed").onclick=writeSpeed;
 $("btnReadSpeed").onclick=readSpeed;
 $("btnReadTuning").onclick=readTuning;
 $("btnDeepScan").onclick=deepScan;
+$("btnCopyScan").onclick=async()=>{
+  const t=$("scanText").value; let ok=false;
+  try{ await navigator.clipboard.writeText(t); ok=true; }
+  catch(e){ try{ $("scanText").focus(); $("scanText").select(); ok=document.execCommand("copy"); }catch(_){}}
+  $("scanCopyMsg").textContent=ok?"✓ copied — paste it back to me":"couldn't auto-copy — tap the box, Select All, Copy";
+};
+$("btnShareScan").onclick=()=>{ // runs inside a real tap, so iOS AirDrop/download works
+  if(!lastScanText){ $("scanCopyMsg").textContent="run a deep scan first"; return; }
+  exportFile("lekker-paramscan-"+stamp()+".txt", lastScanText, "text/plain");
+};
 $("btnReset").onclick=resetFactory;
 $("autoMode").onchange=()=>{
   try{ localStorage.setItem("lf_auto", $("autoMode").checked?"1":""); }catch(e){}
