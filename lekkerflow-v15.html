@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v14</title>
+<title>LekkerFlow v15</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="LekkerFlow">
-<meta name="claude:search" content="A standalone Web Bluetooth control panel for Lekker e-bikes that use a Bafang CAN motor over the PairLink BLE bridge, the same hardware the old SwiftFlow / Bafang Go app talked to. It connects to the bike, decrypts live telemetry (speed, battery, BMS health, range), and lets the rider change assist level, lights, Sport/Eco and the speed limit. Resembles a bike dashboard or diagnostic tuning tool.">
+<meta name="claude:search" content="A standalone Web Bluetooth control panel for Lekker e-bikes that use a Bafang CAN motor over the PairLink BLE bridge, the same hardware the old SwiftFlow / Bafang Go app talked to. It connects to the bike, decrypts live telemetry (speed, battery, BMS health, range), and lets the rider change assist mode, lights and the speed limit. Resembles a bike dashboard or diagnostic tuning tool.">
 <style>
   :root{
     --bg:#0b0f14; --panel:#121923; --panel2:#18212e; --line:#243142;
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v14</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v15</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -146,15 +146,13 @@
     <!-- CONTROLS -->
     <div class="card">
       <h2>Ride controls</h2>
-      <div class="mini" style="margin:-4px 0 8px">Assist level</div>
+      <div class="mini" style="margin:-4px 0 8px">Assist mode</div>
       <div class="seg" id="pasSeg"></div>
       <div class="toggle"><span>Headlight</span>
         <label class="switch"><input type="checkbox" id="lightSw"><span class="slider"></span></label></div>
-      <div class="toggle" style="border-top:1px solid var(--line)"><span>Sport mode <span class="mini">(off = Eco)</span></span>
-        <label class="switch"><input type="checkbox" id="sportSw"><span class="slider"></span></label></div>
       <div style="border-top:1px solid var(--line);padding-top:12px;margin-top:4px">
-        <button class="primary" id="btnFlashTest" style="width:100%" disabled>🔦 Headlight flash test — watch the light</button>
-        <div class="mini" style="margin-top:8px">Runs through every channel &amp; encryption combo, flashing the light for each. Watch the real headlight and note which <b>TEST #</b> makes it blink — that's your working combo.</div>
+        <button class="primary" id="btnFlashTest" style="width:100%" disabled>🔦 Headlight blink test</button>
+        <div class="mini" style="margin-top:8px">Blinks the headlight 3× so you can confirm the bike is really responding to commands.</div>
       </div>
     </div>
 
@@ -569,23 +567,37 @@ function guessWheel(circ){
 }
 
 /* ---- controls ---- */
+// This bike's three real modes and their codes (confirmed from telemetry 0x3206).
+const MODES=[
+  {code:0x0c, name:"Light blue", color:"#38bdf8"},
+  {code:0x02, name:"Dark blue",  color:"#2563eb"},
+  {code:0x03, name:"Purple",     color:"#a855f7"},
+];
 function renderPas(){
   const seg=$("pasSeg");seg.innerHTML="";
-  const n=tele.pasNum||5;
-  for(let lvl=0;lvl<=n;lvl++){ const b=document.createElement("button");b.textContent=String(lvl);
-    b.onclick=()=>setAssist(lvl); b.dataset.lvl=lvl; seg.appendChild(b); }
+  MODES.forEach(m=>{ const b=document.createElement("button");
+    b.textContent=m.name; b.dataset.code=m.code; b.style.setProperty("--mc",m.color);
+    b.onclick=()=>setAssist(m.code); seg.appendChild(b); });
   markPas();
 }
 function markPas(){
-  document.querySelectorAll("#pasSeg button").forEach(b=>b.classList.toggle("sel",+b.dataset.lvl===tele.pasRaw));
+  document.querySelectorAll("#pasSeg button").forEach(b=>{
+    const on=+b.dataset.code===tele.pasRaw;
+    b.classList.toggle("sel",on);
+    b.style.background = on ? b.style.getPropertyValue("--mc") : "";
+    b.style.color = on ? "#06202a" : "";
+    b.style.borderColor = b.style.getPropertyValue("--mc");
+  });
 }
 // Command format verified from a real SwiftFlow capture:
 //   [0x13, 0x18(=DISPLAY<<3|WRITE), 0x6d, 0x00, 0x04, assist, light, spare]
-//   0xff in a slot = "leave unchanged".
-async function setAssist(level){
+//   0xff in a slot = "leave unchanged". The assist byte is the mode code.
+async function setAssist(code){
   if(!dynKey)return;
-  await sendData(new Uint8Array([0x13,0x18,0x6d,0x00,0x04,0xff,level&0xff,0xff,0xff]));
-  log("→ assist "+level); tele.pasRaw=level; markPas();
+  await sendData(new Uint8Array([0x13,0x18,0x6d,0x00,0x04,0xff,code&0xff,0xff,0xff]));
+  const m=MODES.find(x=>x.code===code);
+  log("→ set mode "+(m?m.name:("0x"+code.toString(16))));
+  tele.pasRaw=code; markPas(); applyModeSpeed(code);
 }
 async function setLight(on){
   if(!dynKey)return;
