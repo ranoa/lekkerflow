@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v16</title>
+<title>LekkerFlow v17</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v16</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v17</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -482,6 +482,9 @@ function onReady(){
   $("btnWriteSpeed").disabled=false;$("btnReadSpeed").disabled=false;$("btnFlashTest").disabled=false;
   $("btnReadTuning").disabled=false;$("btnReset").disabled=false;
   startKeepalive();
+  tele.pasRaw=null;            // force the next mode frame to count as a change (re-applies auto on reconnect)
+  setTimeout(readSpeed,400);   // pull the real limit fast so the tile doesn't sit on the default
+  if($("autoMode") && $("autoMode").checked) log("⚙ auto per-mode is ON — cap will be set to match your mode");
 }
 
 // The app must stream a keepalive (~5 Hz) or the bike goes quiet.
@@ -734,7 +737,13 @@ $("btnWriteSpeed").onclick=writeSpeed;
 $("btnReadSpeed").onclick=readSpeed;
 $("btnReadTuning").onclick=readTuning;
 $("btnReset").onclick=resetFactory;
-$("autoMode").onchange=()=>{ if($("autoMode").checked && dynKey){ log("⚙ auto per-mode speed ON"); applyModeSpeed(tele.pasRaw); } else log("⚙ auto per-mode speed OFF"); };
+$("autoMode").onchange=()=>{
+  try{ localStorage.setItem("lf_auto", $("autoMode").checked?"1":""); }catch(e){}
+  if($("autoMode").checked && dynKey){ log("⚙ auto per-mode speed ON"); applyModeSpeed(tele.pasRaw); }
+  else log("⚙ auto per-mode speed OFF");
+};
+// remember the auto-per-mode choice across sessions
+try{ if(localStorage.getItem("lf_auto")) $("autoMode").checked=true; }catch(e){}
 function markPreset(){ const v=parseFloat($("inLimit").value);
   document.querySelectorAll("#presets .preset").forEach(b=>b.classList.toggle("sel",+b.dataset.v===v)); }
 document.querySelectorAll("#presets .preset").forEach(b=>b.onclick=()=>{ $("inLimit").value=b.dataset.v; markPreset(); });
