@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v11</title>
+<title>LekkerFlow v12</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v11</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v12</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -183,6 +183,9 @@
       <div class="row" style="margin-top:14px">
         <button class="primary" id="btnWriteSpeed" disabled>Write speed settings to motor</button>
         <button id="btnReadSpeed" disabled>Re-read</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnReadTuning" disabled>Read tuning params (for per-level tuning)</button>
       </div>
 
       <div class="warnbox">
@@ -352,6 +355,7 @@ let device,txChar,rxChar,ctrlChar,dynKey=null,seed=DYNC_RAND1.slice();
 const writableChars=[];
 let kaTimer=null;
 let circTouched=false; // true once the user types their own circumference
+let dumpParams=false;  // when true, parseFrame logs every frame's group+bytes (param discovery)
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const tele={pasNum:5};
 const $=id=>document.getElementById(id);
@@ -473,6 +477,7 @@ function onReady(){
   log("=== READY — telemetry & controls live ===");
   setStatus(true,"Ready");
   $("btnWriteSpeed").disabled=false;$("btnReadSpeed").disabled=false;$("btnFlashTest").disabled=false;
+  $("btnReadTuning").disabled=false;
   startKeepalive();
 }
 
@@ -507,6 +512,7 @@ function parseFrame(f){
   if(f.length<6)return;
   const cmd=f[2],sub=f[3],g=(cmd<<8)|sub;
   const d=i=>f[5+i]??0;
+  if(dumpParams) log("   ["+("0000"+g.toString(16)).slice(-4)+"] dlc"+f[4]+"  "+hex(f.subarray(5)));
   switch(g){
     case 0x3201:{ // speed / current / voltage / temps
       tele.speed=(d(0)|(d(1)<<8))/100;
@@ -649,15 +655,31 @@ async function pollBike(){
   }
 }
 
+// Discover the per-assist-level parameter table: request every controller param
+// group and dump whatever comes back, so we can read the real format before writing.
+async function readTuning(){
+  if(!dynKey){log("not connected");return;}
+  log("=== reading tuning params — copy EVERY [xxxx] line below ===");
+  dumpParams=true;
+  const rd=(target,cmd,sub)=>new Uint8Array([0x13,(target<<3)|0x01,cmd,sub,0x00]);
+  for(let s=0;s<=0x0f;s++){ await sendData(rd(2,0x32,s)); await sleep(130); }
+  for(let s=0;s<=0x08;s++){ await sendData(rd(2,0x60,s)); await sleep(130); }
+  await sleep(1500);
+  dumpParams=false;
+  log("=== tuning read done — paste everything from the first [xxxx] line to here ===");
+}
+
 function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null; stopKeepalive();
   $("btnConnect").disabled=false;$("btnDisconnect").disabled=true;
-  $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true;$("btnFlashTest").disabled=true; log("Disconnected."); }
+  $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true;$("btnFlashTest").disabled=true;
+  $("btnReadTuning").disabled=true; log("Disconnected."); }
 
 /* ---- wiring ---- */
 $("btnConnect").onclick=connect;
 $("btnDisconnect").onclick=()=>{ if(device?.gatt?.connected)device.gatt.disconnect(); };
 $("btnWriteSpeed").onclick=writeSpeed;
 $("btnReadSpeed").onclick=readSpeed;
+$("btnReadTuning").onclick=readTuning;
 function markPreset(){ const v=parseFloat($("inLimit").value);
   document.querySelectorAll("#presets .preset").forEach(b=>b.classList.toggle("sel",+b.dataset.v===v)); }
 document.querySelectorAll("#presets .preset").forEach(b=>b.onclick=()=>{ $("inLimit").value=b.dataset.v; markPreset(); });
