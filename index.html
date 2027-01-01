@@ -3,7 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v10</title>
+<title>LekkerFlow v11</title>
+<meta name="theme-color" content="#0b0f14">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LekkerFlow">
 <meta name="claude:search" content="A standalone Web Bluetooth control panel for Lekker e-bikes that use a Bafang CAN motor over the PairLink BLE bridge, the same hardware the old SwiftFlow / Bafang Go app talked to. It connects to the bike, decrypts live telemetry (speed, battery, BMS health, range), and lets the rider change assist level, lights, Sport/Eco and the speed limit. Resembles a bike dashboard or diagnostic tuning tool.">
 <style>
   :root{
@@ -76,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v10</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v11</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -169,7 +177,7 @@
       </div>
       <label class="field" for="inWheel">Wheel diameter</label>
       <select id="inWheel"></select>
-      <label class="field" for="inCirc">Wheel circumference (mm)</label>
+      <label class="field" for="inCirc">Wheel circumference (mm) — edit for GPS-accurate speed</label>
       <input type="number" id="inCirc" min="400" max="2510" step="1" value="2200">
 
       <div class="row" style="margin-top:14px">
@@ -343,6 +351,7 @@ function stripPkcs(a){const p=a[a.length-1];return (p>0&&p<=16)?a.subarray(0,a.l
 let device,txChar,rxChar,ctrlChar,dynKey=null,seed=DYNC_RAND1.slice();
 const writableChars=[];
 let kaTimer=null;
+let circTouched=false; // true once the user types their own circumference
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const tele={pasNum:5};
 const $=id=>document.getElementById(id);
@@ -520,7 +529,7 @@ function parseFrame(f){
       $("sLimit").textContent=lim.toFixed(0);
       $("sWheel").textContent=guessWheel(circ);
       if(document.activeElement!==$("inLimit")){ $("inLimit").value=lim.toFixed(1); if(typeof markPreset==="function")markPreset(); }
-      if(circ) $("inCirc").value=circ;
+      if(circ && !circTouched && document.activeElement!==$("inCirc")) $("inCirc").value=circ;
       break; }
     case 0x320c:{ const n=d(0); if([3,4,5,9].includes(n)){tele.pasNum=n;$("sPasNum").textContent=n;renderPas();} break; }
     case 0x3206:{ tele.pasRaw=d(0); markPas(); break; }
@@ -616,7 +625,9 @@ async function writeSpeed(){
   const lim=parseFloat($("inLimit").value)||25;
   // preserve the REAL wheel code + circumference the bike reported; change only the limit
   const code=tele.wheelCode || WHEELS.find(w=>w[0]===$("inWheel").value)?.[1] || [0xc0,0x01];
-  const circ=tele.circ || parseInt($("inCirc").value) || 2249;
+  // prefer the circumference the user typed (so the speedo can be GPS-accurate),
+  // falling back to what the bike currently has stored
+  const circ=parseInt($("inCirc").value) || tele.circ || 2249;
   const v=Math.round(lim*100);
   // MotorSpeedParameters write → DRIVE_UNIT (node 2), op=WRITE(0): b1=(2<<3)|0=0x10
   // [0x13,0x10,0x32,0x03,0x06, spdLo,spdHi, wheel0,wheel1, circLo,circHi]
@@ -651,6 +662,7 @@ function markPreset(){ const v=parseFloat($("inLimit").value);
   document.querySelectorAll("#presets .preset").forEach(b=>b.classList.toggle("sel",+b.dataset.v===v)); }
 document.querySelectorAll("#presets .preset").forEach(b=>b.onclick=()=>{ $("inLimit").value=b.dataset.v; markPreset(); });
 $("inLimit").addEventListener("input",markPreset);
+$("inCirc").addEventListener("input",()=>{ circTouched=true; });
 markPreset();
 $("btnClearLog").onclick=()=>$("log").textContent="";
 $("btnPoll").onclick=pollBike;
@@ -660,6 +672,12 @@ $("btnFlashTest").onclick=flashTest;
   s.value="20"; })();
 renderPas();
 checkSupport();
+
+// Register the service worker so the app installs to the home screen and opens
+// offline. Only runs when served over http(s); a no-op when opened as a file.
+if("serviceWorker" in navigator && location.protocol.startsWith("http")){
+  window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+}
 </script>
 </body>
 </html>
