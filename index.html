@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v27</title>
+<title>LekkerFlow v28</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v27</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v28</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -248,6 +248,10 @@
         <button class="primary" id="btnWriteSpeed" disabled>Write speed settings to motor</button>
         <button id="btnReadSpeed" disabled>Re-read</button>
       </div>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" id="btnDeepScan" disabled>🔬 Deep scan (find the real speed cap)</button>
+      </div>
+      <div class="mini" style="margin-top:4px">Reads the controller's hidden parameter blocks (per-level speed-limit table 0x6011, absolute cap 0x6018) and exports them as a file to send back. This is how we locate the locked cutoff.</div>
       <div class="row" style="margin-top:8px">
         <button id="btnReadTuning" disabled>Read tuning params (for per-level tuning)</button>
         <button id="btnReset" disabled>↩ Reset to factory (25 km/h)</button>
@@ -435,7 +439,8 @@ const hex=a=>Array.from(a,b=>b.toString(16).padStart(2,"0")).join(" ");
 
 function alertLine(t){const m=$("msg");m.textContent=t;m.classList.remove("hidden");}
 function clearLine(){$("msg").classList.add("hidden");}
-function log(msg){const el=$("log");el.textContent=(new Date().toLocaleTimeString()+"  "+msg+"\n"+el.textContent).slice(0,8000);}
+let scanCap=null; // when an array, log() also appends here (for the exportable deep-scan capture)
+function log(msg){const el=$("log");el.textContent=(new Date().toLocaleTimeString()+"  "+msg+"\n"+el.textContent).slice(0,8000); if(scanCap)scanCap.push(msg);}
 function setStatus(on,txt){$("statusDot").classList.toggle("on",on);$("statusTxt").textContent=txt;}
 
 function isIOS(){return /iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);}
@@ -578,6 +583,7 @@ function onReady(){
   $("btnWriteSpeed").disabled=false;$("btnReadSpeed").disabled=false;$("btnFlashTest").disabled=false;
   $("btnReadTuning").disabled=false;$("btnReset").disabled=false;
   $("btnDerestrict").disabled=false;$("btnDerestrictOff").disabled=false;
+  $("btnDeepScan").disabled=false;
   startKeepalive();
   tele.pasRaw=null;            // force the next mode frame to count as a change (re-applies auto on reconnect)
   setTimeout(readSpeed,400);   // pull the real limit fast so the tile doesn't sit on the default
@@ -597,6 +603,7 @@ function onData(ev){
   if(!dynKey) return;
   if(ct.length%16!==0) return;
   let buf; try{ buf=stripPkcs(AES.ecbDecrypt(ct,dynKey)); }catch(e){ return; }
+  if(scanCap) scanCap.push("rx "+hex(buf)); // full raw notification for the deep-scan export
   if($("logAll").checked) log("   rx "+hex(buf));
   // a notification packs several CAN sub-frames: [node,b1,cmd,sub,dlc, dlc bytes]
   let o=0;
@@ -655,6 +662,19 @@ function parseFrame(f){
       tele.batt=rel; $("mBatt").textContent=rel; $("battBar").style.width=Math.max(0,Math.min(100,rel))+"%";
       // remaining energy (Wh) — used for range estimates and the trip range-left figure
       if(tele.voltage){ tele.remWh=(rem/1000)*tele.voltage; if(!tele.exactRange) $("mRange").textContent="~"+Math.round(tele.remWh/10); }
+      break; }
+    case 0x6011:{ // controller conParams_1 — per-assist-level limit table (if delivered whole)
+      const n=f.length-5;
+      if(n>=58){
+        let cur=[],spd=[]; for(let i=0;i<9;i++){cur.push(d(40+i));spd.push(d(49+i));}
+        log("★ 6011 whole block ("+n+"B): Speed-limited flag(36)="+d(36));
+        log("★ 6011 per-level current% = ["+cur.join(",")+"]");
+        log("★ 6011 per-level speed%   = ["+spd.join(",")+"]");
+      }
+      break; }
+    case 0x6018:{ // controller conParams_8 — absolute speed caps (0.1 km/h)
+      const n=f.length-5;
+      if(n>=10){ log("★ 6018: speed cap1 = "+((d(4)|(d(5)<<8))/10).toFixed(1)+" km/h · cap2 = "+((d(8)|(d(9)<<8))/10).toFixed(1)+" km/h"); }
       break; }
     case 0x3401:{ $("bTemp").textContent=(d(4)-40)+" °C"; break; }
     case 0x6400:{ $("bLayout").textContent=d(0)+"S"+d(1)+"P"; $("bCapDesign").textContent="design "+u16(f,5+2)+" mAh"; break; }
@@ -828,10 +848,37 @@ async function readTuning(){
   log("=== tuning read done — paste everything from the first [xxxx] line to here ===");
 }
 
+// DEEP SCAN: read the controller's parameter blocks (6006, 6011-6018, features, lock)
+// where the real/locked speed limit lives, capture raw, and export for analysis.
+async function deepScan(){
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  const prevLogAll=$("logAll").checked; $("logAll").checked=true;
+  dumpParams=true; scanCap=[]; scanCap.push("LekkerFlow deep scan "+new Date().toISOString());
+  scanCap.push("wheelCode="+hex(tele.wheelCode||[])+" circ="+tele.circ+" speedLimit="+tele.speedLimit);
+  log("=== DEEP SCAN: controller parameter blocks — hold on ~20s ===");
+  const rd=(target,cmd,sub)=>new Uint8Array([0x13,(target<<3)|0x01,cmd,sub,0x00]);
+  const blocks=[[0x60,0x06,"6006 params"],[0x60,0x11,"6011 per-level table"],[0x60,0x12,"6012 torque"],
+    [0x60,0x13,"6013"],[0x60,0x14,"6014"],[0x60,0x15,"6015"],[0x60,0x16,"6016"],[0x60,0x17,"6017 mountain"],
+    [0x60,0x18,"6018 abs speed cap"],[0x62,0x15,"6215 features"],[0x37,0x00,"3700 lock"]];
+  for(const [c,s,name] of blocks){
+    log("--- read "+name+" ---"); scanCap.push("--- "+name+" (cmd "+c.toString(16)+" sub "+("0"+s.toString(16)).slice(-2)+") ---");
+    for(let i=0;i<3;i++){ await sendData(rd(2,c,s)); await sleep(500); }
+    await sleep(300);
+  }
+  await sleep(600);
+  dumpParams=false; $("logAll").checked=prevLogAll;
+  const text=scanCap.join("\n"); scanCap=null;
+  log("=== DEEP SCAN done — sending the capture file ===");
+  exportFile("lekker-paramscan-"+new Date().toISOString().slice(0,16).replace(/[:T]/g,"-")+".txt", text, "text/plain");
+  alertLine("Deep scan saved — share the .txt file back so I can find the cap. (Also visible in the log above.)");
+}
+
 function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null; stopKeepalive();
   $("btnConnect").disabled=false;$("btnDisconnect").disabled=true;
   $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true;$("btnFlashTest").disabled=true;
-  $("btnReadTuning").disabled=true;$("btnReset").disabled=true; log("Disconnected."); }
+  $("btnReadTuning").disabled=true;$("btnReset").disabled=true;
+  $("btnDerestrict").disabled=true;$("btnDerestrictOff").disabled=true;$("btnDeepScan").disabled=true;
+  log("Disconnected."); }
 
 /* ---- wiring ---- */
 $("btnConnect").onclick=connect;
@@ -839,6 +886,7 @@ $("btnDisconnect").onclick=()=>{ if(device?.gatt?.connected)device.gatt.disconne
 $("btnWriteSpeed").onclick=writeSpeed;
 $("btnReadSpeed").onclick=readSpeed;
 $("btnReadTuning").onclick=readTuning;
+$("btnDeepScan").onclick=deepScan;
 $("btnReset").onclick=resetFactory;
 $("autoMode").onchange=()=>{
   try{ localStorage.setItem("lf_auto", $("autoMode").checked?"1":""); }catch(e){}
