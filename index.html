@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v23</title>
+<title>LekkerFlow v24</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v23</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v24</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -143,6 +143,37 @@
       </div>
     </div>
 
+    <!-- TRIP COMPUTER -->
+    <div class="card">
+      <h2>Trip computer</h2>
+      <div class="grid">
+        <div class="metric"><div class="lbl">Distance</div><div class="val"><span id="tDist">0.00</span><span class="u">km</span></div>
+          <div class="mini" id="tGpsDist" style="margin-top:6px">&nbsp;</div></div>
+        <div class="metric"><div class="lbl">Ride time</div><div class="val" style="font-size:22px"><span id="tTime">0:00</span></div>
+          <div class="mini" id="tTimeTot" style="margin-top:6px">moving</div></div>
+        <div class="metric"><div class="lbl">Avg speed</div><div class="val" style="font-size:22px"><span id="tAvgSpd">0.0</span><span class="u">km/h</span></div>
+          <div class="mini" id="tMaxSpd" style="margin-top:6px">max 0.0</div></div>
+        <div class="metric"><div class="lbl">Avg power</div><div class="val" style="font-size:22px"><span id="tAvgPw">0</span><span class="u">W</span></div>
+          <div class="mini" id="tMaxPw" style="margin-top:6px">max 0</div></div>
+        <div class="metric"><div class="lbl">Energy used</div><div class="val" style="font-size:22px"><span id="tWh">0</span><span class="u">Wh</span></div>
+          <div class="mini" id="tBatt" style="margin-top:6px">battery –</div></div>
+        <div class="metric"><div class="lbl">Efficiency</div><div class="val" style="font-size:22px"><span id="tEff">–</span><span class="u">Wh/km</span></div>
+          <div class="mini" id="tRangeEff" style="margin-top:6px">range –</div></div>
+      </div>
+      <div class="row" style="margin-top:10px;gap:8px">
+        <button class="primary" id="tStart" style="flex:2">▶ Start ride</button>
+        <button type="button" id="tReset" style="flex:1">Reset</button>
+      </div>
+      <div class="toggle" style="margin-top:8px"><span>Log GPS track <span class="mini">(route + GPS-accurate distance)</span></span>
+        <label class="switch"><input type="checkbox" id="tGps"><span class="slider"></span></label></div>
+      <div class="row" style="margin-top:8px;gap:8px">
+        <button type="button" id="tExpCsv" style="flex:1">⬇ CSV</button>
+        <button type="button" id="tExpGpx" style="flex:1">⬇ GPX</button>
+        <button type="button" id="tExpJson" style="flex:1">⬇ JSON</button>
+      </div>
+      <div class="mini" id="tStatus" style="margin-top:8px">Not recording. Start a ride to log speed, power &amp; efficiency.</div>
+    </div>
+
     <!-- CONTROLS -->
     <div class="card">
       <h2>Ride controls</h2>
@@ -172,6 +203,7 @@
         <button type="button" class="preset" data-v="32">32</button>
         <button type="button" class="preset" data-v="38">38</button>
         <button type="button" class="preset" data-v="40">40</button>
+        <button type="button" class="preset" data-v="60" id="btnUnlock">60 🔓</button>
       </div>
       <label class="field" for="inWheel">Wheel diameter</label>
       <select id="inWheel"></select>
@@ -546,6 +578,7 @@ function s16(f,i){const v=u16(f,i);return v>0x7fff?v-0x10000:v;}
 
 function parseFrame(f){
   if(f.length<6)return;
+  tele.lastRxMs=Date.now(); // freshness for the trip computer's integrators
   const cmd=f[2],sub=f[3],g=(cmd<<8)|sub;
   const d=i=>f[5+i]??0;
   if(dumpParams) log("   ["+("0000"+g.toString(16)).slice(-4)+"] dlc"+f[4]+"  "+hex(f.subarray(5)));
@@ -560,7 +593,7 @@ function parseFrame(f){
       $("mPower").textContent=Math.max(0,Math.round(tele.voltage*tele.current));
       break; }
     case 0x3200:{ // battery%, trip, cadence, range
-      const b=d(0); $("mBatt").textContent=b;$("battBar").style.width=Math.max(0,Math.min(100,b))+"%";
+      const b=d(0); tele.batt=b; $("mBatt").textContent=b;$("battBar").style.width=Math.max(0,Math.min(100,b))+"%";
       $("mCad").textContent="cadence "+d(3)+" rpm";
       const r=d(6)|(d(7)<<8);
       if(r!==0xffff){ tele.exactRange=true; $("mRange").textContent=(r/100).toFixed(0); }
@@ -581,9 +614,9 @@ function parseFrame(f){
       $("bCapDesign").textContent="full "+full+" mAh";
       $("bSoh").textContent=soh;
       // main battery % tile comes from the BMS (group 0x3200 isn't broadcast at idle)
-      $("mBatt").textContent=rel; $("battBar").style.width=Math.max(0,Math.min(100,rel))+"%";
-      // range estimate from remaining energy when the bike doesn't send an exact one
-      if(!tele.exactRange && tele.voltage){ const wh=(rem/1000)*tele.voltage; $("mRange").textContent="~"+Math.round(wh/10); }
+      tele.batt=rel; $("mBatt").textContent=rel; $("battBar").style.width=Math.max(0,Math.min(100,rel))+"%";
+      // remaining energy (Wh) — used for range estimates and the trip range-left figure
+      if(tele.voltage){ tele.remWh=(rem/1000)*tele.voltage; if(!tele.exactRange) $("mRange").textContent="~"+Math.round(tele.remWh/10); }
       break; }
     case 0x3401:{ $("bTemp").textContent=(d(4)-40)+" °C"; break; }
     case 0x6400:{ $("bLayout").textContent=d(0)+"S"+d(1)+"P"; $("bCapDesign").textContent="design "+u16(f,5+2)+" mAh"; break; }
@@ -776,10 +809,144 @@ $("autoMode").onchange=()=>{
 try{ if(localStorage.getItem("lf_auto")) $("autoMode").checked=true; }catch(e){}
 function markPreset(){ const v=parseFloat($("inLimit").value);
   document.querySelectorAll("#presets .preset").forEach(b=>b.classList.toggle("sel",+b.dataset.v===v)); }
-document.querySelectorAll("#presets .preset").forEach(b=>b.onclick=()=>{ $("inLimit").value=b.dataset.v; markPreset(); });
+document.querySelectorAll("#presets .preset").forEach(b=>b.onclick=async()=>{
+  $("inLimit").value=b.dataset.v; markPreset();
+  // 60 🔓 Unlock applies in one tap; other presets just fill the box for Write.
+  if(b.id==="btnUnlock" && dynKey){ await writeLimit(60); setTimeout(readSpeed,600); }
+});
 $("inLimit").addEventListener("input",markPreset);
 $("inCirc").addEventListener("input",()=>{ circTouched=true; });
 markPreset();
+
+/* ---- Trip computer + ride logger ---- */
+const trip = { recording:false, startMs:0, lastMs:0, totalMs:0, movingMs:0,
+  dist:0, wh:0, maxSpeed:0, maxPower:0, startBatt:null, lastBatt:null,
+  samples:[], gps:[], lastFix:null, gpsDist:0, gpsWatch:null };
+const curBatt = ()=> (typeof tele.batt==="number") ? tele.batt : null;
+function fmtTime(s){ s=Math.max(0,Math.round(s)); const h=Math.floor(s/3600),m=Math.floor(s%3600/60),ss=s%60;
+  return h ? h+":"+String(m).padStart(2,"0")+":"+String(ss).padStart(2,"0") : m+":"+String(ss).padStart(2,"0"); }
+
+function tripTick(){
+  if(!trip.recording) return;
+  const now=Date.now(); const dt=Math.min(5,(now-trip.lastMs)/1000); trip.lastMs=now;
+  if(dt<=0) return;
+  // only integrate when telemetry is actually arriving, so a disconnect/stall adds nothing
+  const fresh = dynKey && (now-(tele.lastRxMs||0) < 3000);
+  const spd = fresh ? Math.max(0,tele.speed||0) : 0;
+  const pw  = fresh ? Math.max(0,(tele.voltage||0)*(tele.current||0)) : 0;
+  trip.totalMs += dt*1000;
+  trip.dist    += spd*(dt/3600);
+  trip.wh      += pw*(dt/3600);
+  if(spd>0.8) trip.movingMs += dt*1000;
+  if(spd>trip.maxSpeed) trip.maxSpeed=spd;
+  if(pw >trip.maxPower)  trip.maxPower=pw;
+  const b=curBatt(); if(b!=null){ if(trip.startBatt==null)trip.startBatt=b; trip.lastBatt=b; }
+  const row={ el:Math.round((now-trip.startMs)/1000), t:new Date(now).toISOString(),
+    spd:+spd.toFixed(2), pw:Math.round(pw), v:+(tele.voltage||0).toFixed(1),
+    i:+(tele.current||0).toFixed(2), batt:(b==null?"":b), mode:(tele.pasRaw==null?"":tele.pasRaw) };
+  if(trip.lastFix && now-trip.lastFix.ms<6000){ row.lat=trip.lastFix.lat; row.lon=trip.lastFix.lon; row.alt=trip.lastFix.alt; }
+  trip.samples.push(row);
+  if(trip.samples.length%10===0) persistTrip();
+  renderTrip();
+}
+function renderTrip(){
+  $("tDist").textContent = trip.dist.toFixed(2);
+  $("tTime").textContent = fmtTime(trip.movingMs/1000);
+  $("tTimeTot").textContent = "total "+fmtTime(trip.totalMs/1000);
+  const movH=trip.movingMs/3600000;
+  $("tAvgSpd").textContent = (movH>0?trip.dist/movH:0).toFixed(1);
+  $("tMaxSpd").textContent = "max "+trip.maxSpeed.toFixed(1);
+  $("tAvgPw").textContent  = Math.round(movH>0?trip.wh/movH:0);
+  $("tMaxPw").textContent  = "max "+Math.round(trip.maxPower);
+  $("tWh").textContent     = trip.wh.toFixed(0);
+  const usedB=(trip.startBatt!=null&&trip.lastBatt!=null)?(trip.startBatt-trip.lastBatt):null;
+  $("tBatt").textContent   = usedB!=null ? "battery −"+usedB+"%" : "battery –";
+  const eff=trip.dist>0.05?(trip.wh/trip.dist):null;
+  $("tEff").textContent    = eff!=null?eff.toFixed(0):"–";
+  $("tRangeEff").textContent = (eff&&tele.remWh)?("range ~"+Math.round(tele.remWh/eff)+" km"):"range –";
+  $("tGpsDist").textContent = trip.gpsDist>0 ? "GPS "+trip.gpsDist.toFixed(2)+" km" : "\u00a0";
+}
+function setTripStatus(t){ $("tStatus").textContent=t; }
+function startTrip(){
+  if(!trip.startMs) trip.startMs=Date.now();
+  trip.lastMs=Date.now(); trip.recording=true;
+  $("tStart").textContent="⏸ Pause";
+  setTripStatus("Recording… speed, power & battery"+($("tGps").checked?" + GPS":"")+".");
+}
+function pauseTrip(){ trip.recording=false; $("tStart").textContent=trip.startMs?"▶ Resume":"▶ Start ride"; setTripStatus("Paused. Resume or export."); persistTrip(); }
+function resetTrip(){
+  Object.assign(trip,{recording:false,startMs:0,lastMs:0,totalMs:0,movingMs:0,dist:0,wh:0,maxSpeed:0,maxPower:0,startBatt:null,lastBatt:null,samples:[],gps:[],lastFix:null,gpsDist:0});
+  $("tStart").textContent="▶ Start ride"; setTripStatus("Reset. Start a ride to log again.");
+  try{localStorage.removeItem("lf_trip");}catch(e){}
+  renderTrip();
+}
+$("tStart").onclick=()=>{ trip.recording?pauseTrip():startTrip(); };
+$("tReset").onclick=()=>{ if(trip.samples.length && !confirm("Reset this ride? Export first if you want to keep it.")) return; resetTrip(); };
+
+function haversine(a,b){ const R=6371,toR=x=>x*Math.PI/180;
+  const dLat=toR(b.lat-a.lat),dLon=toR(b.lon-a.lon);
+  const s=Math.sin(dLat/2)**2+Math.cos(toR(a.lat))*Math.cos(toR(b.lat))*Math.sin(dLon/2)**2;
+  return R*2*Math.atan2(Math.sqrt(s),Math.sqrt(1-s)); }
+$("tGps").onchange=()=>{
+  if($("tGps").checked){
+    if(!navigator.geolocation){ alertLine("This browser has no GPS."); $("tGps").checked=false; return; }
+    trip.gpsWatch=navigator.geolocation.watchPosition(pos=>{
+      const c=pos.coords, fix={lat:+c.latitude.toFixed(6),lon:+c.longitude.toFixed(6),alt:(c.altitude!=null?+c.altitude.toFixed(1):""),ms:Date.now()};
+      if(trip.lastFix) trip.gpsDist+=haversine(trip.lastFix,fix);
+      trip.lastFix=fix;
+      if(trip.recording) trip.gps.push(fix);
+    }, err=>log("GPS error: "+err.message), {enableHighAccuracy:true,maximumAge:1000,timeout:10000});
+    log("GPS logging on");
+  } else if(trip.gpsWatch!=null){ navigator.geolocation.clearWatch(trip.gpsWatch); trip.gpsWatch=null; log("GPS logging off"); }
+};
+
+function persistTrip(){ try{ localStorage.setItem("lf_trip", JSON.stringify({
+  startMs:trip.startMs,totalMs:trip.totalMs,movingMs:trip.movingMs,dist:trip.dist,wh:trip.wh,
+  maxSpeed:trip.maxSpeed,maxPower:trip.maxPower,startBatt:trip.startBatt,lastBatt:trip.lastBatt,
+  gpsDist:trip.gpsDist,samples:trip.samples.slice(-14400),gps:trip.gps.slice(-14400)})); }catch(e){} }
+function restoreTrip(){ try{
+  const s=localStorage.getItem("lf_trip"); if(!s)return;
+  const o=JSON.parse(s); if(!o||!o.startMs)return;
+  Object.assign(trip,o); trip.recording=false; trip.samples=o.samples||[]; trip.gps=o.gps||[];
+  $("tStart").textContent="▶ Resume";
+  setTripStatus("Recovered your last ride ("+trip.dist.toFixed(2)+" km). Resume, export, or Reset.");
+  renderTrip();
+}catch(e){} }
+
+function exportFile(name,text,mime){
+  try{ const file=new File([text],name,{type:mime});
+    if(navigator.canShare && navigator.canShare({files:[file]})){ navigator.share({files:[file],title:name}).catch(()=>{}); return; }
+  }catch(e){}
+  const blob=new Blob([text],{type:mime}),url=URL.createObjectURL(blob);
+  const a=document.createElement("a"); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),3000);
+}
+function stamp(){ return new Date(trip.startMs||Date.now()).toISOString().slice(0,16).replace(/[:T]/g,"-"); }
+function tripSummary(){ const movH=trip.movingMs/3600000; return {
+  start:new Date(trip.startMs||Date.now()).toISOString(), distance_km:+trip.dist.toFixed(3), gps_distance_km:+trip.gpsDist.toFixed(3),
+  moving_time_s:Math.round(trip.movingMs/1000), total_time_s:Math.round(trip.totalMs/1000),
+  avg_speed_kmh:+(movH>0?trip.dist/movH:0).toFixed(1), max_speed_kmh:+trip.maxSpeed.toFixed(1),
+  avg_power_w:Math.round(movH>0?trip.wh/movH:0), max_power_w:Math.round(trip.maxPower),
+  energy_wh:+trip.wh.toFixed(1), efficiency_wh_km:+(trip.dist>0.05?trip.wh/trip.dist:0).toFixed(1),
+  battery_used_pct:(trip.startBatt!=null&&trip.lastBatt!=null)?(trip.startBatt-trip.lastBatt):null }; }
+function exportCsv(){
+  if(!trip.samples.length){ alertLine("Nothing recorded yet — tap Start ride first."); return; }
+  const head="elapsed_s,time_iso,speed_kmh,power_w,voltage_v,current_a,battery_pct,mode,lat,lon,alt_m";
+  const lines=trip.samples.map(r=>[r.el,r.t,r.spd,r.pw,r.v,r.i,r.batt,r.mode,r.lat??"",r.lon??"",r.alt??""].join(","));
+  exportFile("lekker-ride-"+stamp()+".csv", head+"\n"+lines.join("\n"), "text/csv");
+}
+function exportJson(){ exportFile("lekker-ride-"+stamp()+".json", JSON.stringify({summary:tripSummary(),samples:trip.samples,gps:trip.gps},null,1), "application/json"); }
+function exportGpx(){
+  const pts=trip.gps.length?trip.gps:trip.samples.filter(r=>r.lat!=null).map(r=>({lat:r.lat,lon:r.lon,alt:r.alt,ms:Date.parse(r.t)}));
+  if(!pts.length){ alertLine("No GPS points — switch on “Log GPS track” before riding to record a route."); return; }
+  const trkpts=pts.map(p=>'   <trkpt lat="'+p.lat+'" lon="'+p.lon+'">'+((p.alt!==""&&p.alt!=null)?"<ele>"+p.alt+"</ele>":"")+"<time>"+new Date(p.ms).toISOString()+"</time></trkpt>").join("\n");
+  const gpx='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="LekkerFlow" xmlns="http://www.topografix.com/GPX/1/1">\n <trk><name>Lekker ride '+stamp()+'</name><trkseg>\n'+trkpts+'\n </trkseg></trk>\n</gpx>';
+  exportFile("lekker-ride-"+stamp()+".gpx", gpx, "application/gpx+xml");
+}
+$("tExpCsv").onclick=exportCsv; $("tExpGpx").onclick=exportGpx; $("tExpJson").onclick=exportJson;
+
+setInterval(tripTick,1000);
+restoreTrip();
 $("btnClearLog").onclick=()=>$("log").textContent="";
 $("btnPoll").onclick=pollBike;
 $("btnFlashTest").onclick=flashTest;
