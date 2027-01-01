@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v12</title>
+<title>LekkerFlow v13</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v12</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v13</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -186,6 +186,7 @@
       </div>
       <div class="row" style="margin-top:8px">
         <button id="btnReadTuning" disabled>Read tuning params (for per-level tuning)</button>
+        <button id="btnReset" disabled>↩ Reset to factory (25 km/h)</button>
       </div>
 
       <div class="warnbox">
@@ -477,7 +478,7 @@ function onReady(){
   log("=== READY — telemetry & controls live ===");
   setStatus(true,"Ready");
   $("btnWriteSpeed").disabled=false;$("btnReadSpeed").disabled=false;$("btnFlashTest").disabled=false;
-  $("btnReadTuning").disabled=false;
+  $("btnReadTuning").disabled=false;$("btnReset").disabled=false;
   startKeepalive();
 }
 
@@ -538,7 +539,7 @@ function parseFrame(f){
       if(circ && !circTouched && document.activeElement!==$("inCirc")) $("inCirc").value=circ;
       break; }
     case 0x320c:{ const n=d(0); if([3,4,5,9].includes(n)){tele.pasNum=n;$("sPasNum").textContent=n;renderPas();} break; }
-    case 0x3206:{ tele.pasRaw=d(0); markPas(); break; }
+    case 0x3206:{ const lv=d(0); if(lv!==tele.pasRaw){ tele.pasRaw=lv; log("⚙ assist mode code = 0x"+("0"+lv.toString(16)).slice(-2)); } markPas(); break; }
     case 0x3400:{ // BMS: full cap, remaining, rel%, abs%, SOH — this bike reports % here
       const full=u16(f,5+0), rem=u16(f,5+2), rel=d(4), soh=d(6);
       $("bCap").textContent=rem;
@@ -647,6 +648,19 @@ async function readSpeed(){
   for(let i=0;i<3;i++){ await sendData(new Uint8Array([0x13,(0x02<<3)|0x01,0x32,0x03,0x00])); await sleep(250); }
   log("→ read speed params ×3");
 }
+// Factory stock for this bike, read straight off it before anything was changed:
+// 25 km/h limit, wheel code c0 01, circumference 2249 mm.
+const FACTORY={lim:25, code:[0xc0,0x01], circ:2249};
+async function resetFactory(){
+  if(!dynKey)return;
+  if(!confirm("Reset speed settings to factory stock?\n\n• Speed limit 25 km/h\n• Standard wheel (2249 mm)\n\nThis returns the bike to legal/default.")) return;
+  const v=FACTORY.lim*100;
+  const frame=new Uint8Array([0x13,0x10,0x32,0x03,0x06, v&0xff,(v>>8)&0xff, FACTORY.code[0],FACTORY.code[1], FACTORY.circ&0xff,(FACTORY.circ>>8)&0xff]);
+  await sendData(frame);
+  log("↩ RESET to factory (25 km/h, 2249 mm)  "+hex(frame));
+  circTouched=false; $("inLimit").value="25"; $("inCirc").value=String(FACTORY.circ); markPreset();
+  setTimeout(readSpeed,600);
+}
 async function pollBike(){
   if(!dynKey){log("not connected");return;}
   const rd=(target,cmd,sub)=>new Uint8Array([0x13,(target<<3)|0x01,cmd,sub,0x00]);
@@ -672,7 +686,7 @@ async function readTuning(){
 function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null; stopKeepalive();
   $("btnConnect").disabled=false;$("btnDisconnect").disabled=true;
   $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true;$("btnFlashTest").disabled=true;
-  $("btnReadTuning").disabled=true; log("Disconnected."); }
+  $("btnReadTuning").disabled=true;$("btnReset").disabled=true; log("Disconnected."); }
 
 /* ---- wiring ---- */
 $("btnConnect").onclick=connect;
@@ -680,6 +694,7 @@ $("btnDisconnect").onclick=()=>{ if(device?.gatt?.connected)device.gatt.disconne
 $("btnWriteSpeed").onclick=writeSpeed;
 $("btnReadSpeed").onclick=readSpeed;
 $("btnReadTuning").onclick=readTuning;
+$("btnReset").onclick=resetFactory;
 function markPreset(){ const v=parseFloat($("inLimit").value);
   document.querySelectorAll("#presets .preset").forEach(b=>b.classList.toggle("sel",+b.dataset.v===v)); }
 document.querySelectorAll("#presets .preset").forEach(b=>b.onclick=()=>{ $("inLimit").value=b.dataset.v; markPreset(); });
