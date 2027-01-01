@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v19</title>
+<title>LekkerFlow v20</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v19</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v20</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -416,19 +416,23 @@ async function connect(){
       alertLine("Couldn't find the bike's Bluetooth service. Make sure no other app or tab is already connected to the bike, then tap Connect again.");
       return;
     }
-    // enumerate for diagnostics (iOS/Bluefy often returns a PARTIAL list or none)
+    // Resolve characteristics. iOS/Bluefy may hand back a PARTIAL list (or none)
+    // until GATT discovery settles, so retry — re-fetching the service each pass —
+    // until the control characteristic appears.
     let chars=[];
-    try{ chars=await svc.getCharacteristics(); }catch(e){ log("getCharacteristics: "+e.message); }
-    // ALWAYS resolve the known characteristics explicitly by UUID. iOS frequently
-    // omits them from getCharacteristics() (that's why control wasn't found);
-    // an explicit per-UUID request works where the bulk list doesn't.
-    for(const u of [CH_TX,CH_RX,CH_CONTROL]){
-      if(chars.find(x=>x.uuid===u)) continue;
-      try{ const c=await svc.getCharacteristic(u); if(c) chars.push(c); }
-      catch(e){ log("char "+u.slice(0,8)+" not available: "+e.message); }
+    for(let a=0;a<6;a++){
+      try{ chars=await svc.getCharacteristics(); }catch(e){ chars=[]; }
+      for(const u of [CH_TX,CH_RX,CH_CONTROL]){
+        if(chars.find(x=>x.uuid===u)) continue;
+        try{ const c=await svc.getCharacteristic(u); if(c) chars.push(c); }catch(_){}
+      }
+      if(chars.find(x=>x.uuid===CH_CONTROL)) break;
+      log("control characteristic not visible yet — retry "+(a+1)+"/6");
+      await sleep(700);
+      try{ svc=await server.getPrimaryService(SERVICE); }catch(_){}
     }
     writableChars.length=0;
-    log("=== GATT: "+chars.length+" characteristics in vendor service ===");
+    log("=== GATT: "+chars.length+" characteristics found ===");
     for(const ch of chars){
       const p=ch.properties;
       if(p.write||p.writeWithoutResponse) writableChars.push(ch);
