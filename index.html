@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v32</title>
+<title>LekkerFlow v33</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v32</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v33</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -632,7 +632,7 @@ function onData(ev){
 // op = b1&7: 4=START(carries length), 5=DATA, 6=END. Each frame MUST be ACKed
 // with a NORMAL_ACK (op 2) or the controller won't send the next one — that ACK
 // is exactly what the old scan was missing, so only the length header ever arrived.
-let mfBuf={}, lastMfMs=0, mfSrcNode=0x13, mfAck=true; // deep-scan strategy knobs
+let mfBuf={}, lastMfMs=0, mfSrcNode=0x13, mfAckMode=2; // deep-scan knobs; ackMode 0=none 1=seq-id 2=block-id
 function handleMultiframe(f){
   if(f.length<5) return false;
   const src=f[0]&0x1f, op=f[1]&0x07, cmd=f[2], sub=f[3], dlc=f[4];
@@ -643,14 +643,20 @@ function handleMultiframe(f){
   if(op!==4 && op!==5 && op!==6) return false;
   lastMfMs=Date.now();                 // pause keepalive so the ACK below isn't queued behind it
   const data=f.subarray(5,5+dlc);
-  if(mfAck) sendData(new Uint8Array([mfSrcNode,(src<<3)|0x02,cmd,sub,0x01,0x00])); // NORMAL_ACK back to source
+  if(mfAckMode){ // NORMAL_ACK back to source
+    let ac=cmd, as=sub;
+    // mode 2: ack DATA/END frames with the BLOCK id (cmd/sub from START), not the sequence index —
+    // the START-ack (which carries the block id) works, so the controller likely wants that echoed.
+    if(op!==4 && mfAckMode===2 && mfBuf[src]){ ac=mfBuf[src].cmd; as=mfBuf[src].sub; }
+    sendData(new Uint8Array([mfSrcNode,(src<<3)|0x02,ac,as,0x01,0x00]));
+  }
   if(op===4){ mfBuf[src]={cmd,sub,bytes:[],len:data[0]||0}; }        // START: payload is the length; discard
   else {
     const st=mfBuf[src];
     if(st){ for(const b of data) st.bytes.push(b);
       if(op===6){ finalizeBlock(src,st); delete mfBuf[src]; } }
   }
-  if(scanCap) scanCap.push("  MF op"+op+" src"+src+" cmd"+cmd.toString(16)+" sub"+("0"+sub.toString(16)).slice(-2)+" [n"+mfSrcNode.toString(16)+(mfAck?"+ack":"-ack")+"] ["+hex(data)+"]");
+  if(scanCap) scanCap.push("  MF op"+op+" src"+src+" cmd"+cmd.toString(16)+" sub"+("0"+sub.toString(16)).slice(-2)+" [ack"+mfAckMode+"] ["+hex(data)+"]");
   return true;
 }
 function finalizeBlock(src,st){
@@ -916,28 +922,23 @@ async function deepScan(){
   const prevLogAll=$("logAll").checked; $("logAll").checked=true;
   dumpParams=true; scanCap=[]; scanCap.push("LekkerFlow deep scan "+new Date().toISOString());
   scanCap.push("wheelCode="+hex(tele.wheelCode||[])+" circ="+tele.circ+" speedLimit="+tele.speedLimit);
-  log("=== DEEP SCAN: 4 handshake strategies on block 6006 — hold ~25s ===");
-  // The transfer keeps stalling after sequence-0; we don't yet know the right handshake
-  // for THIS bridge. Try 4 combinations in one pass: source node 0x13 vs BESST 0x05,
-  // and ACK-each-frame vs collect-the-burst. Whichever completes a 64-byte block wins.
-  const strategies=[
-    ["A node13 ack",  0x13, true],
-    ["B node05 ack",  0x05, true],
-    ["C node13 noack",0x13, false],
-    ["D node05 noack",0x05, false],
-  ];
-  const targets=[[0x60,0x06,"6006"],[0x60,0x11,"6011"]];
-  for(const [nm,node,ack] of strategies){
-    mfSrcNode=node; mfAck=ack;
-    for(const [c,s,bn] of targets){
+  log("=== DEEP SCAN: block-ID ACK test on 6006 — hold ~15s ===");
+  // node 0x13 only (0x05 caused a disconnect and didn't help). Two strategies:
+  //  E = ACK data frames with the BLOCK id 60/06 (new theory), F = no ACK (collect burst).
+  mfSrcNode=0x13;
+  const strategies=[["E blockid-ack",2],["F noack",0]];
+  for(const [nm,mode] of strategies){
+    mfAckMode=mode;
+    for(const [c,s,bn] of [[0x60,0x06,"6006"]]){
       mfBuf={};
       const tag="--- ["+nm+"] read "+bn+" ---";
       log(tag); scanCap.push(tag);
-      await sendData(new Uint8Array([node,(2<<3)|0x01,c,s,0x00]));
-      await sleep(2600);
+      await sendData(new Uint8Array([0x13,(2<<3)|0x01,c,s,0x00]));
+      await sleep(3000);
+      if(!mfBuf[2]){ await sendData(new Uint8Array([0x13,(2<<3)|0x01,c,s,0x00])); await sleep(3000); }
     }
   }
-  mfSrcNode=0x13; mfAck=true; // restore defaults
+  mfAckMode=2; // restore default
   await sleep(400);
   dumpParams=false; $("logAll").checked=prevLogAll;
   const keyLines=scanCap.filter(l=>l.startsWith("★ BLOCK")||l.includes(" MF op")||l.startsWith("   ⚙"));
