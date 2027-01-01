@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow</title>
+<title>LekkerFlow v9</title>
 <meta name="claude:search" content="A standalone Web Bluetooth control panel for Lekker e-bikes that use a Bafang CAN motor over the PairLink BLE bridge, the same hardware the old SwiftFlow / Bafang Go app talked to. It connects to the bike, decrypts live telemetry (speed, battery, BMS health, range), and lets the rider change assist level, lights, Sport/Eco and the speed limit. Resembles a bike dashboard or diagnostic tuning tool.">
 <style>
   :root{
@@ -76,7 +76,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow</h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v9</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -427,18 +427,17 @@ async function connect(){
       }
     }
     log("Connected. Starting handshake…");
-    // Step 1: hello on CONTROL channel, encrypted with the fixed key (PKCS)
-    const hello=new Uint8Array([0x01,...seed]);
-    await ctrlChar.writeValue(AES.ecbEncrypt(padPkcs(hello),FIXED_KEY));
-    log("→ hello "+hex(hello));
+    // Step 1: hello on CONTROL channel (queued, fixed key, PKCS)
+    await sendCtrl([0x01,...seed]);
+    log("→ hello 01 "+hex(seed));
     setStatus(true,"Connected");
     $("btnConnect").disabled=true;$("btnDisconnect").disabled=false;
     $("dash").classList.remove("hidden");
   }catch(e){ log("ERROR "+e.message); setStatus(false,"Disconnected"); }
 }
 
-// Control channel uses the FIXED key with PKCS padding.
-function sendCtrl(bytes){ return ctrlChar.writeValue(AES.ecbEncrypt(padPkcs(new Uint8Array(bytes)),FIXED_KEY)); }
+// Control channel uses the FIXED key with PKCS padding — queued like everything else.
+function sendCtrl(bytes){ return gattOp(()=>ctrlChar.writeValue(AES.ecbEncrypt(padPkcs(new Uint8Array(bytes)),FIXED_KEY))); }
 
 // Full handshake (verified from a real SwiftFlow capture):
 //   app→ 01+seed | bike← 02.. | app→ 08 | bike← 09 f0 00 | app→ 12 | bike← 13 03 → READY
@@ -471,7 +470,7 @@ function onReady(){
 // The app must stream a keepalive (~5 Hz) or the bike goes quiet.
 function startKeepalive(){
   stopKeepalive();
-  kaTimer=setInterval(()=>{ if(dynKey) sendData(new Uint8Array([0x13,0xf8,0x3d,0x05,0x01,0x00])); },200);
+  kaTimer=setInterval(()=>{ if(dynKey && gattPending<2) sendData(new Uint8Array([0x13,0xf8,0x3d,0x05,0x01,0x00])); },200);
 }
 function stopKeepalive(){ if(kaTimer){clearInterval(kaTimer);kaTimer=null;} }
 
@@ -513,7 +512,7 @@ function parseFrame(f){
       const b=d(0); $("mBatt").textContent=b;$("battBar").style.width=Math.max(0,Math.min(100,b))+"%";
       $("mCad").textContent="cadence "+d(3)+" rpm";
       const r=d(6)|(d(7)<<8);
-      $("mRange").textContent=(r===0xffff)?"–":(r/100).toFixed(0);
+      if(r!==0xffff){ tele.exactRange=true; $("mRange").textContent=(r/100).toFixed(0); }
       break; }
     case 0x3203:{ // speed limit / wheel code / circumference
       const lim=(d(0)|(d(1)<<8))/100, circ=d(4)|(d(5)<<8);
@@ -525,10 +524,16 @@ function parseFrame(f){
       break; }
     case 0x320c:{ const n=d(0); if([3,4,5,9].includes(n)){tele.pasNum=n;$("sPasNum").textContent=n;renderPas();} break; }
     case 0x3206:{ tele.pasRaw=d(0); markPas(); break; }
-    case 0x3400:{ // BMS capacity + SOH
-      $("bCap").textContent=u16(f,5+2); // remaining
-      $("bCapDesign").textContent="full "+u16(f,5+0)+" mAh";
-      $("bSoh").textContent=d(6); break; }
+    case 0x3400:{ // BMS: full cap, remaining, rel%, abs%, SOH — this bike reports % here
+      const full=u16(f,5+0), rem=u16(f,5+2), rel=d(4), soh=d(6);
+      $("bCap").textContent=rem;
+      $("bCapDesign").textContent="full "+full+" mAh";
+      $("bSoh").textContent=soh;
+      // main battery % tile comes from the BMS (group 0x3200 isn't broadcast at idle)
+      $("mBatt").textContent=rel; $("battBar").style.width=Math.max(0,Math.min(100,rel))+"%";
+      // range estimate from remaining energy when the bike doesn't send an exact one
+      if(!tele.exactRange && tele.voltage){ const wh=(rem/1000)*tele.voltage; $("mRange").textContent="~"+Math.round(wh/10); }
+      break; }
     case 0x3401:{ $("bTemp").textContent=(d(4)-40)+" °C"; break; }
     case 0x6400:{ $("bLayout").textContent=d(0)+"S"+d(1)+"P"; $("bCapDesign").textContent="design "+u16(f,5+2)+" mAh"; break; }
     case 0x6401:{ $("bCyc").textContent=u16(f,5+0); break; }
@@ -569,14 +574,25 @@ async function setLight(on){
 }
 $("lightSw").onchange=()=>setLight($("lightSw").checked);
 
-// Serialized data-channel writer: PKCS pad + session key, on TX (0x0010).
-// Writes are queued so the 5 Hz keepalive and commands never collide.
-let writeChain=Promise.resolve();
+// ONE global queue for EVERY Bluetooth operation (hello, handshake confirms,
+// keepalive, commands, reads). Web Bluetooth allows only one op in flight on a
+// device, so serializing them all is what stops "GATT operation already in
+// progress". A single retry covers any stray collision.
+let gattChain=Promise.resolve(), gattPending=0;
+function gattOp(fn){
+  gattPending++;
+  const run=gattChain.then(async()=>{
+    try{ return await fn(); }
+    catch(e){ if(/in progress|busy|already/i.test(e.message)){ await sleep(70); return await fn(); } throw e; }
+  });
+  gattChain=run.then(()=>{},()=>{});
+  run.then(()=>gattPending--,()=>gattPending--);
+  return run;
+}
 function sendData(frame){
   if(!dynKey) return Promise.resolve();
   const buf=AES.ecbEncrypt(padPkcs(frame),dynKey);
-  writeChain=writeChain.then(()=>chWrite(txChar,buf)).catch(e=>{ if($("logAll").checked)log("tx err "+e.message); });
-  return writeChain;
+  return gattOp(()=>chWrite(txChar,buf)).catch(e=>{ if($("logAll").checked)log("tx err "+e.message); });
 }
 async function chWrite(ch,buf){
   try{
