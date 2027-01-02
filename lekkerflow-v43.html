@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v42</title>
+<title>LekkerFlow v43</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -119,7 +119,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v42</span></h1>
+      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v43</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -1282,6 +1282,12 @@ async function aboutBike(){
   for(const [n,s] of seq){ mfBuf={}; await sendData(rd(n,s)); await sleep(650); flushBlock(n); }
   renderAbout(); $("btnAbout").disabled=false;
 }
+function motorTypeGuess(){
+  const m=(infoAscii((2<<8)|0x02)||infoAscii((2<<8)|0x00)||"").toUpperCase();
+  let x=m.match(/M[2-8]\d\d/); if(x) return "Mid-drive (Bafang "+x[0]+", belt)";
+  x=m.match(/[HG][0-9]\d\d/); if(x) return "Rear hub (Bafang "+x[0]+")";
+  return "Mid-drive — Bafang M-series (tap Read to confirm model)";
+}
 function renderAbout(){
   const C=2, B=4, cs=t=>(t==null?null:String(t).replace(/</g,"&lt;"));
   const ctrl0003=($("bController").textContent||"").replace(/^Controller:\s*/,"").trim()||null;
@@ -1293,7 +1299,7 @@ function renderAbout(){
     ["Manufacturer",        infoAscii((C<<8)|0x05)],
     ["Controller ID string", ctrl0003],
     ["System voltage",      (tele.voltage? tele.voltage.toFixed(0)+" V" : "36 V") + " (nominal 36 V)"],
-    ["Motor type",          "Rear hub (Lekker Amsterdam Urban)"],
+    ["Motor type",          motorTypeGuess()],
     ["Bus / link",          "Bafang CAN · PairLink BLE"],
     ["Battery model",       infoAscii((B<<8)|0x02)],
     ["Battery firmware",    infoAscii((B<<8)|0x01)],
