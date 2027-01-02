@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v41</title>
+<title>LekkerFlow v42</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -119,7 +119,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v41</span></h1>
+      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v42</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -264,6 +264,13 @@
   <!-- ===== TOOLS ===== -->
   <section class="pane" id="pane-tools">
   <div class="card"><h2>Tools &amp; diagnostics</h2><div class="mini">Connection tests, the parameter scanner/writer, backup and the raw CAN log. You don't need any of this for normal riding.</div></div>
+  <div class="card" id="aboutCard">
+    <h2>About the bike</h2>
+    <div class="mini">Reads the controller &amp; battery ID strings over CAN — exact model, hardware revision and firmware version. Use these to match an inline module / firmware, or hand them to a shop. <b>Connect first</b>, then tap below.</div>
+    <div class="row" style="margin-top:10px"><button class="primary" id="btnAbout" disabled>🔎 Read bike info</button></div>
+    <div id="aboutRows" style="margin-top:10px"></div>
+    <div id="aboutStatus" class="mini" style="margin-top:8px"></div>
+  </div>
   <div class="card"><h2>Connection test</h2>
       <div style="">
         <button class="primary" id="btnFlashTest" style="width:100%" disabled>🔦 Headlight blink test</button>
@@ -689,7 +696,7 @@ function onReady(){
   $("btnDerestrict").disabled=false;$("btnDerestrictOff").disabled=false;
   $("btnDeepScan").disabled=false;
   $("btnSaveBackup").disabled=false;
-  $("btnWriteBlock").disabled=false;$("btnTestWrite").disabled=false;
+  $("btnWriteBlock").disabled=false;$("btnTestWrite").disabled=false;$("btnAbout").disabled=false;
   try{ if(localStorage.getItem("lf_settings_backup")) $("btnRestoreBackup").disabled=false; }catch(e){}
   startKeepalive();
   tele.pasRaw=null;            // force the next mode frame to count as a change (re-applies auto on reconnect)
@@ -786,10 +793,12 @@ function assembleBlock(st){
 }
 let lastBlocks={}; // id(hex) -> {bytes,len} most-recently assembled block (for backup / writes)
 let curWrite=null; // {cmd,sub,result} during a multi-frame write; result set by the controller's ACK
+let infoRegs={};   // (node<<8|sub) -> bytes : device-info strings (model/firmware/hardware/serial)
 function finalizeBlock(src,st){
   if(st._done) return; st._done=true;
   const b=assembleBlock(st), id=("000"+(((st.cmd<<8)|st.sub)).toString(16)).slice(-4);
   lastBlocks[id]={bytes:b.slice(), len:st.len||null};
+  if(st.cmd===0x60 && st.sub<=0x08) infoRegs[(src<<8)|st.sub]=b.slice(); // multiframe device-info string
   // remember a good 6011 read on this device so a later (flaky) scan or session can still write
   if(id==="6011" && b.length>=56){ try{ localStorage.setItem("lf_6011", b.slice(0,56).map(x=>("0"+x.toString(16)).slice(-2)).join(" ")); }catch(e){} }
   const line="★ BLOCK "+id+" from node "+src+" ("+b.length+"B of "+(st.len||"?")+"): "+b.map(x=>("0"+x.toString(16)).slice(-2)).join(" ");
@@ -821,7 +830,7 @@ function s16(f,i){const v=u16(f,i);return v>0x7fff?v-0x10000:v;}
 function parseFrame(f){
   if(f.length<6)return;
   tele.lastRxMs=Date.now(); // freshness for the trip computer's integrators
-  const cmd=f[2],sub=f[3],g=(cmd<<8)|sub;
+  const src=f[0]&0x1f, cmd=f[2],sub=f[3],g=(cmd<<8)|sub;
   const d=i=>f[5+i]??0;
   if(dumpParams) log("   ["+("0000"+g.toString(16)).slice(-4)+"] dlc"+f[4]+"  "+hex(f.subarray(5)));
   switch(g){
@@ -872,6 +881,9 @@ function parseFrame(f){
         log("★ 6011 per-level speed%   = ["+spd.join(",")+"]");
       }
       break; }
+    case 0x6000: case 0x6001: case 0x6002: case 0x6003: case 0x6004: case 0x6005: case 0x6008:{
+      // device-info string (model / firmware / hardware / serial / manufacturer) — single frame
+      if(f.length>5) infoRegs[(src<<8)|sub]=Array.from(f.subarray(5)); break; }
     case 0x6018:{ // controller conParams_8 — absolute speed caps (0.1 km/h)
       const n=f.length-5;
       if(n>=10){ log("★ 6018: speed cap1 = "+((d(4)|(d(5)<<8))/10).toFixed(1)+" km/h · cap2 = "+((d(8)|(d(9)<<8))/10).toFixed(1)+" km/h"); }
@@ -1200,7 +1212,7 @@ function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null; stopKeepa
   $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true;$("btnFlashTest").disabled=true;
   $("btnReadTuning").disabled=true;$("btnReset").disabled=true;
   $("btnDerestrict").disabled=true;$("btnDerestrictOff").disabled=true;$("btnDeepScan").disabled=true;
-  $("btnSaveBackup").disabled=true;$("btnRestoreBackup").disabled=true;$("btnWriteBlock").disabled=true;$("btnTestWrite").disabled=true;
+  $("btnSaveBackup").disabled=true;$("btnRestoreBackup").disabled=true;$("btnWriteBlock").disabled=true;$("btnTestWrite").disabled=true;$("btnAbout").disabled=true;
   log("Disconnected."); }
 
 /* ---- wiring ---- */
@@ -1255,6 +1267,47 @@ $("gUp").onclick=()=>stepAssist(+1);
 $("gDn").onclick=()=>stepAssist(-1);
 $("gLight").onclick=()=>{ const n=!$("lightSw").checked; $("lightSw").checked=n; setLight(n); paintGauge(); };
 setInterval(paintGauge, 350);
+
+/* ---- About the bike: read the controller + battery ID strings over CAN ---- */
+function infoAscii(key){ const b=infoRegs[key]; if(!b||!b.length) return null;
+  const s=b.map(c=>(c>=32&&c<127)?String.fromCharCode(c):"").join("").replace(/\0+/g,"").trim();
+  return s.length>=2 ? s : null; }
+async function aboutBike(){
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  $("btnAbout").disabled=true; $("aboutStatus").textContent="reading controller & battery info…";
+  infoRegs={};
+  const rd=(n,s)=>new Uint8Array([0x13,(n<<3)|0x01,0x60,s,0x00]);
+  mfSrcNode=0x13; mfAckMode=2;
+  const seq=[[2,0x02],[2,0x01],[2,0x00],[2,0x03],[2,0x05],[4,0x02],[4,0x01],[4,0x03]]; // controller then battery
+  for(const [n,s] of seq){ mfBuf={}; await sendData(rd(n,s)); await sleep(650); flushBlock(n); }
+  renderAbout(); $("btnAbout").disabled=false;
+}
+function renderAbout(){
+  const C=2, B=4, cs=t=>(t==null?null:String(t).replace(/</g,"&lt;"));
+  const ctrl0003=($("bController").textContent||"").replace(/^Controller:\s*/,"").trim()||null;
+  const rows=[
+    ["Model (controller)", infoAscii((C<<8)|0x02)],
+    ["Firmware / software", infoAscii((C<<8)|0x01)],
+    ["Hardware revision",   infoAscii((C<<8)|0x00)],
+    ["Serial number",       infoAscii((C<<8)|0x03)],
+    ["Manufacturer",        infoAscii((C<<8)|0x05)],
+    ["Controller ID string", ctrl0003],
+    ["System voltage",      (tele.voltage? tele.voltage.toFixed(0)+" V" : "36 V") + " (nominal 36 V)"],
+    ["Motor type",          "Rear hub (Lekker Amsterdam Urban)"],
+    ["Bus / link",          "Bafang CAN · PairLink BLE"],
+    ["Battery model",       infoAscii((B<<8)|0x02)],
+    ["Battery firmware",    infoAscii((B<<8)|0x01)],
+    ["Battery serial",      infoAscii((B<<8)|0x03)],
+    ["Battery pack",        (($("bLayout").textContent||"–"))+" · SOH "+($("bSoh").textContent||"–")+"% · "+($("bCyc").textContent||"–")+" cycles"],
+  ];
+  $("aboutRows").innerHTML = rows.map(([k,v])=>
+    '<div style="display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)">'
+    +'<span class="mini" style="color:var(--dim);flex:none">'+k+'</span>'
+    +'<span style="font-weight:600;text-align:right;word-break:break-word">'+(v?cs(v):"—")+'</span></div>').join("");
+  const got=rows.filter(r=>r[1]&&!/^—/.test(String(r[1]))).length;
+  $("aboutStatus").textContent = got+" fields read. Any “—” weren't reported by this bike over CAN — that's normal for some locked controllers.";
+}
+$("btnAbout").onclick=aboutBike;
 $("autoMode").onchange=()=>{
   try{ localStorage.setItem("lf_auto", $("autoMode").checked?"1":""); }catch(e){}
   if($("autoMode").checked && dynKey){ log("⚙ auto per-mode speed ON"); applyModeSpeed(tele.pasRaw); }
