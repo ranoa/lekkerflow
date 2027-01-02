@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v39</title>
+<title>LekkerFlow v40</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v39</span></h1>
+      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v40</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -275,6 +275,7 @@
         <div class="row" style="margin-top:8px;align-items:center;gap:8px">
           <label class="mini">Target km/h <input id="inWriteTarget" type="number" value="40" min="25" max="50" step="1" style="width:66px;margin-left:4px"></label>
           <button id="btnWriteBlock" disabled>⚡ Write raised limit</button>
+          <button id="btnTestWrite" disabled title="Writes the block back unchanged, to tell a hard lock apart from a value-range rejection">🧪 Test write (no change)</button>
         </div>
         <div id="writeStatus" class="mini" style="margin-top:6px"></div>
       </div>
@@ -612,7 +613,7 @@ function onReady(){
   $("btnDerestrict").disabled=false;$("btnDerestrictOff").disabled=false;
   $("btnDeepScan").disabled=false;
   $("btnSaveBackup").disabled=false;
-  $("btnWriteBlock").disabled=false;
+  $("btnWriteBlock").disabled=false;$("btnTestWrite").disabled=false;
   try{ if(localStorage.getItem("lf_settings_backup")) $("btnRestoreBackup").disabled=false; }catch(e){}
   startKeepalive();
   tele.pasRaw=null;            // force the next mode frame to count as a change (re-applies auto on reconnect)
@@ -660,9 +661,12 @@ function handleMultiframe(f){
   // write-ACK detection: a pending multi-frame WRITE resolves on any NORMAL_ACK (op2,
   // accepted) or ERROR_ACK (op3, rejected) from the controller (node 2). This controller
   // echoes the *frame* id (cmd0/subN), not the block id, so we match on src+op, not cmd/sub.
-  if(curWrite && src===2 && (op===2||op===3)){
-    if(curWrite.result===null) curWrite.result = op===2?"ack":"err";
-    const ln="  ✍ write "+(op===2?"NORMAL_ACK":"ERROR_ACK")+" src"+src+" cmd"+cmd.toString(16)+"/"+("0"+sub.toString(16)).slice(-2);
+  if(curWrite && src===2 && cmd===curWrite.cmd && sub===curWrite.sub && (op===2||op===3)){
+    // the controller NORMAL_ACKs the frames as it receives them, then may ERROR_ACK the
+    // block commit a little later — so a later ERROR_ACK is the FINAL verdict and overrides.
+    if(op===3) curWrite.result="err"; else if(curWrite.result===null) curWrite.result="ack";
+    const ed=dlc?(" data "+Array.from(f.subarray(5,5+dlc)).map(x=>("0"+x.toString(16)).slice(-2)).join(" ")):"";
+    const ln="  ✍ write "+(op===3?"ERROR_ACK (block REJECTED)":"NORMAL_ACK (frame received)")+" "+cmd.toString(16)+"/"+("0"+sub.toString(16)).slice(-2)+ed;
     log(ln); if(scanCap) scanCap.push(ln); return true;
   }
   if(op===3){ // ERROR_ACK — controller rejected something; log it, don't treat as data
@@ -999,7 +1003,9 @@ async function writeBlock(cmd,sub,bytes){
   let off=8, idx=0;
   while(N-off>8){ await send(new Uint8Array([0x13,(2<<3)|0x05,0x00,idx,0x08,...bytes.slice(off,off+8)])); off+=8; idx++; await sleep(150); }
   await send(new Uint8Array([0x13,(2<<3)|0x06,0x00,idx,(N-off)&0xff,...bytes.slice(off)])); // END last chunk
-  for(let i=0;i<20 && curWrite.result===null;i++) await sleep(100); // wait up to ~2s for the ACK
+  // wait up to ~8s: the controller NORMAL_ACKs frames fast but the block ERROR_ACK can lag
+  // several seconds behind, and that rejection is the real verdict — keep watching for it.
+  for(let i=0;i<80 && curWrite.result!=="err";i++) await sleep(100);
   const r=curWrite.result; curWrite=null; return r; // "ack" | "err" | null
 }
 // The 6011 bytes 0-55 read identically every successful scan (stable factory config), so we
@@ -1026,23 +1032,29 @@ async function doDerestrictWrite(){
   if(!dynKey){ alertLine("Connect to the bike first."); return; }
   const target=Math.max(25,Math.min(50, +$("inWriteTarget").value||40));
   const pct=Math.max(100,Math.min(220, Math.round(target/25*100)));
+  if(!confirm("Write a raised speed limit to the controller?\n\n• Per-level speed limit → "+pct+"%  (~"+target+" km/h if the base stays 25)\n• Block 6011, 64 bytes, checksum set, displayless kept ON\n• Bytes 56–63 are reconstructed (your bike never sends them)\n\nLast time the controller REJECTED this at the block level. If it somehow applies and anything feels wrong, turn the bike FULLY off and on to revert. Proceed?")) return;
+  await runWrite(pct, target, "raised");
+}
+async function doTestWrite(){   // diagnostic: write the UNCHANGED 100% values back
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  if(!confirm("Diagnostic test write.\n\nThis writes block 6011 back with its speed limit UNCHANGED (100%), to learn whether the firmware rejects the value 200% specifically, or rejects ANY write to this block.\n\nNo intended change to the bike. Proceed?")) return;
+  await runWrite(100, 25, "unchanged/test");
+}
+async function runWrite(pct, target, kind){
   const {bytes:payload, baseSrc}=build6011Payload(pct);
-  if(!confirm("Write a raised speed limit to the controller?\n\n• Per-level speed limit → "+pct+"%  (~"+target+" km/h if the base stays 25)\n• Block 6011, 64 bytes, checksum set, displayless kept ON\n• Base bytes from: "+baseSrc+"\n• Bytes 56–63 are reconstructed (your bike never sends them)\n\nThe firmware may reject this. If it applies and anything feels wrong, turn the bike FULLY off and on to revert. Proceed?")) return;
-  $("writeStatus").textContent="writing… (base: "+baseSrc+")";
-  // capture everything the controller sends back during the write, so we can see its real reply
+  $("writeStatus").textContent="writing "+kind+" (speed%="+pct+")… waiting up to ~8s for the verdict";
   const prevLogAll=$("logAll").checked; $("logAll").checked=true;
-  scanCap=["LekkerFlow WRITE attempt "+new Date().toISOString(), "target "+target+" km/h  speed%="+pct+"  base="+baseSrc,
+  scanCap=["LekkerFlow WRITE attempt "+new Date().toISOString(), kind+" write  target "+target+" km/h  speed%="+pct+"  base="+baseSrc,
            "payload 6011 = "+payload.map(x=>("0"+x.toString(16)).slice(-2)).join(" ")];
-  log("⚡ WRITE 6011 speed%="+pct+" base="+baseSrc+"  "+payload.map(x=>("0"+x.toString(16)).slice(-2)).join(" "));
+  log("⚡ WRITE 6011 ("+kind+") speed%="+pct+" base="+baseSrc+"  "+payload.map(x=>("0"+x.toString(16)).slice(-2)).join(" "));
   const res=await writeBlock(0x60,0x11,payload);
-  await sleep(1500);                              // let any late reply land in the capture
+  await sleep(1200);                              // let any last reply land in the capture
   $("logAll").checked=prevLogAll;
-  if(res==="ack"){ $("writeStatus").textContent="✓ Controller sent a NORMAL_ACK. Test-ride to see if the cap moved; power-cycle to revert. (Share the capture below to me.)"; }
-  else if(res==="err"){ $("writeStatus").textContent="✗ Controller ERROR_ACKed the write (firmware-locked). Nothing changed. (Share the capture below to me.)"; }
-  else { $("writeStatus").textContent="No recognisable ACK — see the capture below and Share it to me so I can read the controller's reply."; }
-  // render the capture into the same copyable panel the deep scan uses
-  const acks=scanCap.filter(l=>l.includes("✍ write")||l.includes("ERROR_ACK")||l.startsWith("rx "));
-  lastScanText="===== WRITE RESULT: "+(res||"no-ack")+" =====\n"+scanCap.slice(0,3).join("\n")+"\n\n===== CONTROLLER REPLY ("+acks.length+" frames) =====\n"+scanCap.join("\n");
+  if(res==="err"){ $("writeStatus").textContent="✗ Controller ERROR_ACKed the block — write REJECTED, nothing changed. (Share the capture to me.)"; }
+  else if(res==="ack"){ $("writeStatus").textContent="✓ Controller NORMAL_ACKed and did NOT reject — the block was accepted. Test-ride / re-scan to confirm. (Share the capture to me.)"; }
+  else { $("writeStatus").textContent="No verdict frame seen — share the capture to me so I can read the controller's reply."; }
+  const verdict=scanCap.filter(l=>l.includes("✍ write"));
+  lastScanText="===== WRITE RESULT: "+(res==="err"?"REJECTED":res==="ack"?"accepted":"no-verdict")+" ("+kind+") =====\n"+scanCap.slice(0,3).join("\n")+"\n\n--- verdict frames ---\n"+(verdict.join("\n")||"(none)")+"\n\n===== FULL CONTROLLER REPLY =====\n"+scanCap.join("\n");
   scanCap=null;
   $("scanText").value=lastScanText; $("scanResult").classList.remove("hidden");
   $("scanText").scrollIntoView({behavior:"smooth",block:"center"});
@@ -1111,7 +1123,7 @@ function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null; stopKeepa
   $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true;$("btnFlashTest").disabled=true;
   $("btnReadTuning").disabled=true;$("btnReset").disabled=true;
   $("btnDerestrict").disabled=true;$("btnDerestrictOff").disabled=true;$("btnDeepScan").disabled=true;
-  $("btnSaveBackup").disabled=true;$("btnRestoreBackup").disabled=true;$("btnWriteBlock").disabled=true;
+  $("btnSaveBackup").disabled=true;$("btnRestoreBackup").disabled=true;$("btnWriteBlock").disabled=true;$("btnTestWrite").disabled=true;
   log("Disconnected."); }
 
 /* ---- wiring ---- */
@@ -1135,6 +1147,7 @@ $("btnReset").onclick=resetFactory;
 $("btnSaveBackup").onclick=saveBackup;
 $("btnRestoreBackup").onclick=restoreBackup;
 $("btnWriteBlock").onclick=doDerestrictWrite;
+$("btnTestWrite").onclick=doTestWrite;
 $("autoMode").onchange=()=>{
   try{ localStorage.setItem("lf_auto", $("autoMode").checked?"1":""); }catch(e){}
   if($("autoMode").checked && dynKey){ log("⚙ auto per-mode speed ON"); applyModeSpeed(tele.pasRaw); }
