@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v45</title>
+<title>LekkerFlow v46</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -119,7 +119,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v45</span></h1>
+      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v46</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -270,6 +270,20 @@
     <div class="row" style="margin-top:10px"><button class="primary" id="btnAbout" disabled>🔎 Read bike info</button></div>
     <div id="aboutRows" style="margin-top:10px"></div>
     <div id="aboutStatus" class="mini" style="margin-top:8px"></div>
+  </div>
+  <div class="card" id="throttleCard">
+    <h2>Throttle check</h2>
+    <div class="mini">A throttle <b>won't raise your top speed</b> (still capped at 25&nbsp;km/h) — it gives twist-and-go up to the cap. This reads the controller's config to see whether a <b>throttle input exists and what it's set to</b>, so you know if a ~A$15 throttle is worth trying before you buy one. <b>Connect first.</b></div>
+    <div class="row" style="margin-top:10px"><button class="primary" id="btnThrottle" disabled>🕹️ Check throttle support</button></div>
+    <div id="throttleVerdict" class="mini" style="margin-top:10px"></div>
+    <div id="throttleResult" class="hidden" style="margin-top:10px">
+      <div class="row" style="align-items:center;gap:8px">
+        <button class="primary" id="btnCopyThrottle">📋 Copy</button>
+        <button id="btnShareThrottle">⬆ Share / download</button>
+        <span id="throttleCopyMsg" class="mini"></span>
+      </div>
+      <textarea id="throttleText" readonly spellcheck="false" style="width:100%;height:150px;margin-top:8px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:pre;overflow:auto;background:#0b0f14;color:#cfe;border:1px solid var(--line);border-radius:8px;padding:8px"></textarea>
+    </div>
   </div>
   <div class="card"><h2>Connection test</h2>
       <div style="">
@@ -696,7 +710,7 @@ function onReady(){
   $("btnDerestrict").disabled=false;$("btnDerestrictOff").disabled=false;
   $("btnDeepScan").disabled=false;
   $("btnSaveBackup").disabled=false;
-  $("btnWriteBlock").disabled=false;$("btnTestWrite").disabled=false;$("btnAbout").disabled=false;
+  $("btnWriteBlock").disabled=false;$("btnTestWrite").disabled=false;$("btnAbout").disabled=false;$("btnThrottle").disabled=false;
   try{ if(localStorage.getItem("lf_settings_backup")) $("btnRestoreBackup").disabled=false; }catch(e){}
   startKeepalive();
   tele.pasRaw=null;            // force the next mode frame to count as a change (re-applies auto on reconnect)
@@ -1212,7 +1226,7 @@ function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null; stopKeepa
   $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true;$("btnFlashTest").disabled=true;
   $("btnReadTuning").disabled=true;$("btnReset").disabled=true;
   $("btnDerestrict").disabled=true;$("btnDerestrictOff").disabled=true;$("btnDeepScan").disabled=true;
-  $("btnSaveBackup").disabled=true;$("btnRestoreBackup").disabled=true;$("btnWriteBlock").disabled=true;$("btnTestWrite").disabled=true;$("btnAbout").disabled=true;
+  $("btnSaveBackup").disabled=true;$("btnRestoreBackup").disabled=true;$("btnWriteBlock").disabled=true;$("btnTestWrite").disabled=true;$("btnAbout").disabled=true;$("btnThrottle").disabled=true;
   log("Disconnected."); }
 
 /* ---- wiring ---- */
@@ -1316,6 +1330,68 @@ function renderAbout(){
   $("aboutStatus").textContent = got+" fields read. Any “—” weren't reported by this bike over CAN — that's normal for some locked controllers.";
 }
 $("btnAbout").onclick=aboutBike;
+
+/* ---- Throttle check: read config blocks, look for a throttle voltage profile ---- */
+let lastThrottleText="";
+function hxBytes(b){ return b.map(x=>("0"+x.toString(16)).slice(-2)).join(" "); }
+// Bafang stores throttle start/end as volts×10 (start ~0.8-1.6V, end ~3.0-4.6V). Find that pair.
+function throttleProfileScan(bytes){
+  for(let i=0;i<bytes.length-1;i++){
+    const a=bytes[i];
+    if(a>=8 && a<=16){
+      for(let j=i+1;j<Math.min(bytes.length,i+4);j++){
+        const e=bytes[j];
+        if(e>=28 && e<=46) return {start:a/10, end:e/10, at:i};
+      }
+    }
+  }
+  return null;
+}
+async function throttleCheck(){
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  $("btnThrottle").disabled=true; $("throttleVerdict").textContent="reading controller config… (~6s)";
+  const cap=["LekkerFlow throttle check "+new Date().toISOString(),
+             "controller fw="+(infoAscii((2<<8)|0x01)||"?")+"  model="+(infoAscii((2<<8)|0x02)||"?")];
+  mfSrcNode=0x13; mfAckMode=2;
+  const rd=(c,s)=>new Uint8Array([0x13,(2<<3)|0x01,c,s,0x00]);
+  const want=[[0x60,0x10,"6010"],[0x60,0x12,"6012"],[0x60,0x13,"6013"]]; // candidate throttle/PAS blocks
+  const blocks={};
+  for(const [c,s,bn] of want){
+    mfBuf={}; delete lastBlocks[bn];
+    await sendData(rd(c,s)); await sleep(2000); flushBlock(2);
+    const b=lastBlocks[bn];
+    blocks[bn]=b?b.bytes.slice():null;
+    cap.push("--- block "+bn+" ("+(b?b.bytes.length+"B":"no data")+") ---");
+    if(b) cap.push(hxBytes(b.bytes));
+  }
+  if(lastBlocks["6011"]){ blocks["6011"]=lastBlocks["6011"].bytes.slice(); cap.push("--- block 6011 (cached) ---"); cap.push(hxBytes(blocks["6011"])); }
+  // heuristic only on the throttle/PAS candidate blocks (not 6011, which false-positives)
+  let hit=null, hitBlk=null;
+  for(const bn of ["6012","6013","6010"]){ if(!blocks[bn]) continue; const h=throttleProfileScan(blocks[bn]); if(h){ hit=h; hitBlk=bn; break; } }
+  const anyData=["6010","6012","6013"].some(bn=>blocks[bn]);
+  let verdict;
+  if(!anyData){
+    verdict="⚠️ No config blocks streamed back — the read was flaky or these blocks are locked. Tap it again; if it's still empty, Share the capture and I'll work out the next step.";
+  } else if(hit){
+    verdict="🟢 A throttle profile looks present (block "+hitBlk+": start ≈ "+hit.start.toFixed(1)+" V, end ≈ "+hit.end.toFixed(1)+" V). That points to the controller having a throttle input, so a plug-in throttle may work (still capped at 25 km/h). Share the capture and I'll confirm the exact setting + whether it's enabled.";
+  } else {
+    verdict="🟡 Config read OK, but no obvious throttle voltage profile in what came back — it may be in a block that didn't stream, or the throttle is disabled. Tap Share and send me the capture; I'll pinpoint it from the raw bytes.";
+  }
+  lastThrottleText=cap.join("\n");
+  $("throttleText").value=lastThrottleText; $("throttleResult").classList.remove("hidden");
+  $("throttleVerdict").textContent=verdict;
+  $("btnThrottle").disabled=false;
+}
+$("btnThrottle").onclick=throttleCheck;
+$("btnCopyThrottle").onclick=async()=>{
+  const t=$("throttleText").value; let ok=false;
+  try{ await navigator.clipboard.writeText(t); ok=true; }
+  catch(e){ try{ $("throttleText").focus(); $("throttleText").select(); ok=document.execCommand("copy"); }catch(_){}}
+  $("throttleCopyMsg").textContent=ok?"✓ copied — paste it back to me":"couldn't auto-copy — tap the box, Select All, Copy";
+};
+$("btnShareThrottle").onclick=()=>{ if(!lastThrottleText){ $("throttleCopyMsg").textContent="run the check first"; return; }
+  exportFile("lekker-throttle-"+stamp()+".txt", lastThrottleText, "text/plain"); };
+
 $("autoMode").onchange=()=>{
   try{ localStorage.setItem("lf_auto", $("autoMode").checked?"1":""); }catch(e){}
   if($("autoMode").checked && dynKey){ log("⚙ auto per-mode speed ON"); applyModeSpeed(tele.pasRaw); }
