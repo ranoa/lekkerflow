@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v33</title>
+<title>LekkerFlow v34</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v33</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v34</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -650,21 +650,35 @@ function handleMultiframe(f){
     if(op!==4 && mfAckMode===2 && mfBuf[src]){ ac=mfBuf[src].cmd; as=mfBuf[src].sub; }
     sendData(new Uint8Array([mfSrcNode,(src<<3)|0x02,ac,as,0x01,0x00]));
   }
-  if(op===4){ mfBuf[src]={cmd,sub,bytes:[],len:data[0]||0}; }        // START: payload is the length; discard
+  if(op===4){ mfBuf[src]={cmd,sub,chunks:{},len:data[0]||0}; }       // START: payload is the length; discard
   else {
     const st=mfBuf[src];
-    if(st){ for(const b of data) st.bytes.push(b);
-      if(op===6){ finalizeBlock(src,st); delete mfBuf[src]; } }
+    if(st){ st.chunks[sub]=Array.from(data);                         // place by sequence index (dedupes repeats)
+      const need=Math.ceil((st.len||64)/8);
+      const have=Object.keys(st.chunks).length;
+      // controller ERROR_ACKs instead of sending a real END, so finalize once all
+      // expected chunks are in, or on an explicit END (op 6).
+      if(op===6 || have>=need){ finalizeBlock(src,st); delete mfBuf[src]; } }
   }
   if(scanCap) scanCap.push("  MF op"+op+" src"+src+" cmd"+cmd.toString(16)+" sub"+("0"+sub.toString(16)).slice(-2)+" [ack"+mfAckMode+"] ["+hex(data)+"]");
   return true;
 }
+// assemble buffered chunks (keyed by sequence index) into a byte array, placing each at index*8
+function assembleBlock(st){
+  const b=[]; for(const k of Object.keys(st.chunks)){ const off=(+k)*8, d=st.chunks[k];
+    for(let i=0;i<d.length;i++) b[off+i]=d[i]; }
+  for(let i=0;i<b.length;i++) if(b[i]==null) b[i]=0;
+  return b;
+}
 function finalizeBlock(src,st){
-  const b=st.bytes, id=("000"+(((st.cmd<<8)|st.sub)).toString(16)).slice(-4);
-  const line="★ BLOCK "+id+" from node "+src+" ("+b.length+"B): "+b.map(x=>("0"+x.toString(16)).slice(-2)).join(" ");
+  if(st._done) return; st._done=true;
+  const b=assembleBlock(st), id=("000"+(((st.cmd<<8)|st.sub)).toString(16)).slice(-4);
+  const line="★ BLOCK "+id+" from node "+src+" ("+b.length+"B of "+(st.len||"?")+"): "+b.map(x=>("0"+x.toString(16)).slice(-2)).join(" ");
   log(line); if(scanCap) scanCap.push(line);
   decodeBlock(st.cmd,st.sub,b);
 }
+// finalize whatever chunks arrived for a block even if it never completed (called after a read window)
+function flushBlock(src){ const st=mfBuf[src]; if(st && !st._done && Object.keys(st.chunks).length){ finalizeBlock(src,st); } delete mfBuf[src]; }
 function decodeBlock(cmd,sub,b){
   const u=i=>b[i]??0, le=i=>((b[i]??0)|((b[i+1]??0)<<8)), out=[];
   if(b.length>=64){ const ck=b.slice(0,63).reduce((s,x)=>(s+x)&0xff,0);
@@ -922,23 +936,20 @@ async function deepScan(){
   const prevLogAll=$("logAll").checked; $("logAll").checked=true;
   dumpParams=true; scanCap=[]; scanCap.push("LekkerFlow deep scan "+new Date().toISOString());
   scanCap.push("wheelCode="+hex(tele.wheelCode||[])+" circ="+tele.circ+" speedLimit="+tele.speedLimit);
-  log("=== DEEP SCAN: block-ID ACK test on 6006 — hold ~15s ===");
-  // node 0x13 only (0x05 caused a disconnect and didn't help). Two strategies:
-  //  E = ACK data frames with the BLOCK id 60/06 (new theory), F = no ACK (collect burst).
-  mfSrcNode=0x13;
-  const strategies=[["E blockid-ack",2],["F noack",0]];
-  for(const [nm,mode] of strategies){
-    mfAckMode=mode;
-    for(const [c,s,bn] of [[0x60,0x06,"6006"]]){
-      mfBuf={};
-      const tag="--- ["+nm+"] read "+bn+" ---";
-      log(tag); scanCap.push(tag);
-      await sendData(new Uint8Array([0x13,(2<<3)|0x01,c,s,0x00]));
-      await sleep(3000);
-      if(!mfBuf[2]){ await sendData(new Uint8Array([0x13,(2<<3)|0x01,c,s,0x00])); await sleep(3000); }
-    }
+  log("=== DEEP SCAN: pulling parameter blocks (block-ID ACK) — hold ~25s ===");
+  // The block-ID ACK (mode 2) now streams full blocks. 6006 is a reserved stub ("Rsvd"),
+  // so read the blocks that carry real data: 6011 (per-level table) first, then 6012/6017/6018.
+  mfSrcNode=0x13; mfAckMode=2;
+  const targets=[[0x60,0x11,"6011 per-level table"],[0x60,0x12,"6012"],[0x60,0x17,"6017"],
+                 [0x60,0x18,"6018 abs caps"],[0x60,0x06,"6006 (reserved)"]];
+  const rd=(c,s)=>new Uint8Array([0x13,(2<<3)|0x01,c,s,0x00]);
+  for(const [c,s,bn] of targets){
+    flushBlock(2); mfBuf={};
+    const tag="--- read "+bn+" ---"; log(tag); scanCap.push(tag);
+    await sendData(rd(c,s)); await sleep(3200);
+    if(mfBuf[2] && !mfBuf[2]._done){ await sendData(rd(c,s)); await sleep(2000); } // incomplete → one retry
+    flushBlock(2);                                                                 // decode whatever we got
   }
-  mfAckMode=2; // restore default
   await sleep(400);
   dumpParams=false; $("logAll").checked=prevLogAll;
   const keyLines=scanCap.filter(l=>l.startsWith("★ BLOCK")||l.includes(" MF op")||l.startsWith("   ⚙"));
