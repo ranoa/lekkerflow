@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v37</title>
+<title>LekkerFlow v38</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v37</span></h1>
+      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v38</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -709,6 +709,8 @@ function finalizeBlock(src,st){
   if(st._done) return; st._done=true;
   const b=assembleBlock(st), id=("000"+(((st.cmd<<8)|st.sub)).toString(16)).slice(-4);
   lastBlocks[id]={bytes:b.slice(), len:st.len||null};
+  // remember a good 6011 read on this device so a later (flaky) scan or session can still write
+  if(id==="6011" && b.length>=56){ try{ localStorage.setItem("lf_6011", b.slice(0,56).map(x=>("0"+x.toString(16)).slice(-2)).join(" ")); }catch(e){} }
   const line="★ BLOCK "+id+" from node "+src+" ("+b.length+"B of "+(st.len||"?")+"): "+b.map(x=>("0"+x.toString(16)).slice(-2)).join(" ");
   log(line); if(scanCap) scanCap.push(line);
   decodeBlock(st.cmd,st.sub,b);
@@ -999,28 +1001,34 @@ async function writeBlock(cmd,sub,bytes){
   for(let i=0;i<20 && curWrite.result===null;i++) await sleep(100); // wait up to ~2s for the ACK
   const r=curWrite.result; curWrite=null; return r; // "ack" | "err" | null
 }
-// build a 64-byte 6011 image from the freshest read (bytes 0-55), with per-level speed% raised.
+// The 6011 bytes 0-55 read identically every successful scan (stable factory config), so we
+// keep a known baseline to fall back on when a given scan's read comes up short (the transfer
+// is flaky and sometimes yields no chunks).
+const KNOWN_6011="24 0f 2f 00 7d b8 88 10 27 05 14 05 00 01 00 18 02 00 00 08 06 00 46 05 5e 0b 75 00 92 00 66 00 07 00 0c 24 01 00 00 00 1e 23 2a 32 39 41 48 5a 64 64 64 64 64 64 64 64";
+const hexToBytes=s=>s.trim().split(/\s+/).map(x=>parseInt(x,16));
+function base6011(){
+  if(lastBlocks["6011"] && lastBlocks["6011"].bytes.length>=56) return {bytes:lastBlocks["6011"].bytes.slice(), src:"this session's fresh read"};
+  try{ const s=localStorage.getItem("lf_6011"); if(s){ const b=hexToBytes(s); if(b.length>=56) return {bytes:b, src:"a saved earlier read on this device"}; } }catch(e){}
+  return {bytes:hexToBytes(KNOWN_6011), src:"the known factory baseline"};
+}
+// build a 64-byte 6011 image from the best available base (bytes 0-55), with per-level speed% raised.
 function build6011Payload(speedPct){
-  const src=lastBlocks["6011"];
-  if(!src || src.bytes.length<56) return null;       // need a fresh read of at least bytes 0-55
-  const b=src.bytes.slice(); while(b.length<64) b.push(0);
+  const base=base6011();
+  const b=base.bytes.slice(); while(b.length<64) b.push(0);
   b[58]=1;                                            // displayless_mode ON (this bike has no display)
   for(let i=49;i<=57;i++) b[i]=speedPct;              // per-level SPEED % (levels 1-9)
   b[36]=1;                                            // keep the speed-limited flag ON
   b[63]=checksum8(b);
-  return b;
+  return {bytes:b, baseSrc:base.src};
 }
 async function doDerestrictWrite(){
   if(!dynKey){ alertLine("Connect to the bike first."); return; }
-  const src=lastBlocks["6011"];
-  if(!src || src.bytes.length<56){ alertLine("Run Deep scan first — I need a fresh read of block 6011 to base the write on."); return; }
   const target=Math.max(25,Math.min(50, +$("inWriteTarget").value||40));
   const pct=Math.max(100,Math.min(220, Math.round(target/25*100)));
-  const payload=build6011Payload(pct);
-  if(!payload){ alertLine("Couldn't build the payload — read 6011 first."); return; }
-  if(!confirm("Write a raised speed limit to the controller?\n\n• Per-level speed limit → "+pct+"%  (~"+target+" km/h if the base stays 25)\n• Block 6011, 64 bytes, checksum set, displayless kept ON\n• Bytes 56–63 are reconstructed (your bike never sends them)\n\nThe firmware may reject this. If it applies and anything feels wrong, turn the bike FULLY off and on to revert. Proceed?")) return;
-  $("writeStatus").textContent="writing…";
-  log("⚡ WRITE 6011 speed%="+pct+"  "+payload.map(x=>("0"+x.toString(16)).slice(-2)).join(" "));
+  const {bytes:payload, baseSrc}=build6011Payload(pct);
+  if(!confirm("Write a raised speed limit to the controller?\n\n• Per-level speed limit → "+pct+"%  (~"+target+" km/h if the base stays 25)\n• Block 6011, 64 bytes, checksum set, displayless kept ON\n• Base bytes from: "+baseSrc+"\n• Bytes 56–63 are reconstructed (your bike never sends them)\n\nThe firmware may reject this. If it applies and anything feels wrong, turn the bike FULLY off and on to revert. Proceed?")) return;
+  $("writeStatus").textContent="writing… (base: "+baseSrc+")";
+  log("⚡ WRITE 6011 speed%="+pct+" base="+baseSrc+"  "+payload.map(x=>("0"+x.toString(16)).slice(-2)).join(" "));
   const res=await writeBlock(0x60,0x11,payload);
   if(res==="ack"){ $("writeStatus").textContent="✓ Controller ACCEPTED the write. Test-ride to see if the cap moved; power-cycle the bike to revert."; log("✓ 6011 write ACCEPTED"); }
   else if(res==="err"){ $("writeStatus").textContent="✗ Controller REJECTED the write (firmware-locked). Nothing changed on the bike."; log("✗ 6011 write REJECTED"); }
