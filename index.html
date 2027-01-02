@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v44</title>
+<title>LekkerFlow v45</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -119,7 +119,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v44</span></h1>
+      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v45</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -1287,7 +1287,7 @@ function motorTypeGuess(){
   const fw=(infoAscii((2<<8)|0x01)||"").toUpperCase();
   let x=m.match(/M[2-8]\d\d/); if(x) return "Mid-drive (Bafang "+x[0]+", belt)";
   x=m.match(/[HG][0-9]\d\d/); if(x) return "Rear hub (Bafang "+x[0]+")";
-  if(/CR[- ]?A101/.test(fw)||/CR[- ]?A101/.test(m)) return "Bafang CR-A101 CAN controller — check motor location on the bike (hub vs mid)";
+  if(/CR[- ]?A101/.test(fw)||/CR[- ]?A101/.test(m)) return "Front hub motor · Bafang CR-A101 CAN controller";
   return "Bafang CAN (tap Read; check motor location on the bike)";
 }
 function renderAbout(){
