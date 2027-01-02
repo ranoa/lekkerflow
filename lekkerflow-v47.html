@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v46</title>
+<title>LekkerFlow v47</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -119,7 +119,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v46</span></h1>
+      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v47</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -1349,33 +1349,40 @@ function throttleProfileScan(bytes){
 }
 async function throttleCheck(){
   if(!dynKey){ alertLine("Connect to the bike first."); return; }
-  $("btnThrottle").disabled=true; $("throttleVerdict").textContent="reading controller config… (~6s)";
-  const cap=["LekkerFlow throttle check "+new Date().toISOString(),
-             "controller fw="+(infoAscii((2<<8)|0x01)||"?")+"  model="+(infoAscii((2<<8)|0x02)||"?")];
+  $("btnThrottle").disabled=true; $("throttleVerdict").textContent="reading controller config… (~25s — don't disconnect)";
   mfSrcNode=0x13; mfAckMode=2;
   const rd=(c,s)=>new Uint8Array([0x13,(2<<3)|0x01,c,s,0x00]);
-  const want=[[0x60,0x10,"6010"],[0x60,0x12,"6012"],[0x60,0x13,"6013"]]; // candidate throttle/PAS blocks
+  // populate fw/model for the header first
+  for(const s of [0x01,0x02]){ mfBuf={}; await sendData(rd(0x60,s)); await sleep(700); flushBlock(2); }
+  const cap=["LekkerFlow throttle check "+new Date().toISOString(),
+             "controller fw="+(infoAscii((2<<8)|0x01)||"?")+"  model="+(infoAscii((2<<8)|0x02)||"?")];
+  // 6011 is the CONTROL — we know it streams. If 6011 returns but the others don't,
+  // the throttle/PAS config simply isn't exposed on this (locked) controller.
+  const want=[[0x11,"6011 (control)"],[0x12,"6012"],[0x13,"6013"],[0x10,"6010"],[0x14,"6014"]];
   const blocks={};
-  for(const [c,s,bn] of want){
-    mfBuf={}; delete lastBlocks[bn];
-    await sendData(rd(c,s)); await sleep(2000); flushBlock(2);
-    const b=lastBlocks[bn];
-    blocks[bn]=b?b.bytes.slice():null;
+  for(const [s,bn] of want){
+    const id=("000"+(0x6000|s).toString(16)).slice(-4);
+    mfBuf={}; delete lastBlocks[id];
+    await sendData(rd(0x60,s)); await sleep(3800); flushBlock(2);
+    const b=lastBlocks[id];
+    blocks[id]=b?b.bytes.slice():null;
     cap.push("--- block "+bn+" ("+(b?b.bytes.length+"B":"no data")+") ---");
     if(b) cap.push(hxBytes(b.bytes));
   }
-  if(lastBlocks["6011"]){ blocks["6011"]=lastBlocks["6011"].bytes.slice(); cap.push("--- block 6011 (cached) ---"); cap.push(hxBytes(blocks["6011"])); }
+  const ctrlOK=!!blocks["6011"];
+  const othersData=["6010","6012","6013","6014"].some(id=>blocks[id]);
   // heuristic only on the throttle/PAS candidate blocks (not 6011, which false-positives)
   let hit=null, hitBlk=null;
-  for(const bn of ["6012","6013","6010"]){ if(!blocks[bn]) continue; const h=throttleProfileScan(blocks[bn]); if(h){ hit=h; hitBlk=bn; break; } }
-  const anyData=["6010","6012","6013"].some(bn=>blocks[bn]);
+  for(const id of ["6012","6013","6010","6014"]){ if(!blocks[id]) continue; const h=throttleProfileScan(blocks[id]); if(h){ hit=h; hitBlk=id; break; } }
   let verdict;
-  if(!anyData){
-    verdict="⚠️ No config blocks streamed back — the read was flaky or these blocks are locked. Tap it again; if it's still empty, Share the capture and I'll work out the next step.";
+  if(!ctrlOK && !othersData){
+    verdict="⚠️ Nothing came back — not even the control block. The read dropped (keepalive/flaky link). Tap it again without disconnecting.";
+  } else if(ctrlOK && !othersData){
+    verdict="🔒 The read works (control block 6011 came back) but the controller returns NOTHING for the throttle/PAS config blocks — they're not exposed on this locked controller. So we can't pre-check throttle from the app: the only way to know is to physically plug a throttle into a throttle port and see if it responds. Share the capture for the record.";
   } else if(hit){
-    verdict="🟢 A throttle profile looks present (block "+hitBlk+": start ≈ "+hit.start.toFixed(1)+" V, end ≈ "+hit.end.toFixed(1)+" V). That points to the controller having a throttle input, so a plug-in throttle may work (still capped at 25 km/h). Share the capture and I'll confirm the exact setting + whether it's enabled.";
+    verdict="🟢 A throttle profile looks present (block "+hitBlk+": start ≈ "+hit.start.toFixed(1)+" V, end ≈ "+hit.end.toFixed(1)+" V) — the controller likely has a throttle input, so a plug-in throttle may work (still capped at 25 km/h). Share the capture and I'll confirm the exact setting + whether it's enabled.";
   } else {
-    verdict="🟡 Config read OK, but no obvious throttle voltage profile in what came back — it may be in a block that didn't stream, or the throttle is disabled. Tap Share and send me the capture; I'll pinpoint it from the raw bytes.";
+    verdict="🟡 Some config came back but no clear throttle voltage profile. Tap Share and send me the capture; I'll pinpoint it from the raw bytes.";
   }
   lastThrottleText=cap.join("\n");
   $("throttleText").value=lastThrottleText; $("throttleResult").classList.remove("hidden");
