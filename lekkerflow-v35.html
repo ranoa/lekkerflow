@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v34</title>
+<title>LekkerFlow v35</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v34</span></h1>
+      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v35</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -650,15 +650,20 @@ function handleMultiframe(f){
     if(op!==4 && mfAckMode===2 && mfBuf[src]){ ac=mfBuf[src].cmd; as=mfBuf[src].sub; }
     sendData(new Uint8Array([mfSrcNode,(src<<3)|0x02,ac,as,0x01,0x00]));
   }
-  if(op===4){ mfBuf[src]={cmd,sub,chunks:{},len:data[0]||0}; }       // START: payload is the length; discard
+  if(op===4){ // START: payload is the length. Keep chunks if this is a retry of the SAME block,
+    // so a second read fills the gaps instead of wiping a nearly-complete buffer.
+    if(!(mfBuf[src] && mfBuf[src].cmd===cmd && mfBuf[src].sub===sub && !mfBuf[src]._done))
+      mfBuf[src]={cmd,sub,chunks:{},len:data[0]||0};
+  }
   else {
     const st=mfBuf[src];
     if(st){ st.chunks[sub]=Array.from(data);                         // place by sequence index (dedupes repeats)
       const need=Math.ceil((st.len||64)/8);
       const have=Object.keys(st.chunks).length;
       // controller ERROR_ACKs instead of sending a real END, so finalize once all
-      // expected chunks are in, or on an explicit END (op 6).
-      if(op===6 || have>=need){ finalizeBlock(src,st); delete mfBuf[src]; } }
+      // expected chunks are in, or on an explicit END (op 6). Keep the buffer (marked
+      // _done) so the scanner can see it completed and stop retrying.
+      if(op===6 || have>=need){ finalizeBlock(src,st); } }
   }
   if(scanCap) scanCap.push("  MF op"+op+" src"+src+" cmd"+cmd.toString(16)+" sub"+("0"+sub.toString(16)).slice(-2)+" [ack"+mfAckMode+"] ["+hex(data)+"]");
   return true;
@@ -944,11 +949,13 @@ async function deepScan(){
                  [0x60,0x18,"6018 abs caps"],[0x60,0x06,"6006 (reserved)"]];
   const rd=(c,s)=>new Uint8Array([0x13,(2<<3)|0x01,c,s,0x00]);
   for(const [c,s,bn] of targets){
-    flushBlock(2); mfBuf={};
+    mfBuf={};
     const tag="--- read "+bn+" ---"; log(tag); scanCap.push(tag);
-    await sendData(rd(c,s)); await sleep(3200);
-    if(mfBuf[2] && !mfBuf[2]._done){ await sendData(rd(c,s)); await sleep(2000); } // incomplete → one retry
-    flushBlock(2);                                                                 // decode whatever we got
+    for(let attempt=0; attempt<3; attempt++){   // retries merge chunks until the block completes
+      await sendData(rd(c,s)); await sleep(2800);
+      if(mfBuf[2] && mfBuf[2]._done) break;      // fully assembled + decoded
+    }
+    flushBlock(2);                               // decode/flush whatever arrived (partial if incomplete)
   }
   await sleep(400);
   dumpParams=false; $("logAll").checked=prevLogAll;
