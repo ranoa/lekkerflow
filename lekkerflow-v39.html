@@ -1,0 +1,1420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LekkerFlow v39</title>
+<meta name="theme-color" content="#0b0f14">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LekkerFlow">
+<meta name="claude:search" content="A standalone Web Bluetooth control panel for Lekker e-bikes that use a Bafang CAN motor over the PairLink BLE bridge, the same hardware the old SwiftFlow / Bafang Go app talked to. It connects to the bike, decrypts live telemetry (speed, battery, BMS health, range), and lets the rider change assist mode, lights and the speed limit. Resembles a bike dashboard or diagnostic tuning tool.">
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#121923; --panel2:#18212e; --line:#243142;
+    --txt:#e8eef6; --dim:#8aa0b8; --accent:#34d399; --accent2:#38bdf8;
+    --warn:#fbbf24; --danger:#f87171; --radius:16px;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 800px at 50% -10%,#15202e,#0b0f14);color:var(--txt);
+       padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);}
+  .wrap{max-width:720px;margin:0 auto;padding:18px 16px 40px}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+  .logo{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));
+        display:grid;place-items:center;font-weight:800;color:#06202a}
+  h1{font-size:20px;margin:0;letter-spacing:.3px}
+  .sub{color:var(--dim);font-size:12px;margin-top:2px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:14px}
+  .row{display:flex;gap:12px;flex-wrap:wrap}
+  button{font:inherit;border:0;border-radius:12px;padding:12px 16px;background:var(--panel2);color:var(--txt);
+         cursor:pointer;border:1px solid var(--line);transition:.15s;font-weight:600}
+  button:hover{border-color:var(--accent2)}
+  button:active{transform:translateY(1px)}
+  button.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#06202a;border:0}
+  button:disabled{opacity:.4;cursor:not-allowed;transform:none}
+  .pill{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--dim);
+        border:1px solid var(--line);border-radius:999px;padding:5px 11px}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--danger)}
+  .dot.on{background:var(--accent);box-shadow:0 0 10px var(--accent)}
+  .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+  .metric{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:14px}
+  .metric .lbl{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.6px}
+  .metric .val{font-size:30px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums;line-height:1}
+  .metric .u{font-size:13px;color:var(--dim);font-weight:600;margin-left:3px}
+  .speedbig .val{font-size:52px;background:linear-gradient(135deg,var(--accent),var(--accent2));
+                 -webkit-background-clip:text;background-clip:text;color:transparent}
+  .bar{height:9px;background:#0c131c;border-radius:999px;overflow:hidden;margin-top:9px;border:1px solid var(--line)}
+  .bar > i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));width:0%}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.7px;color:var(--dim);margin:0 0 12px}
+  .seg{display:flex;gap:8px;flex-wrap:wrap}
+  .seg button{flex:1;min-width:44px}
+  .seg button.sel{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#06202a;border:0}
+  .preset{flex:1;min-width:44px}
+  .preset.sel{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#06202a;border:0}
+  label.field{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
+  input[type=number]{width:100%;background:#0c131c;border:1px solid var(--line);color:var(--txt);
+        border-radius:10px;padding:11px;font:inherit}
+  select{width:100%;background:#0c131c;border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:11px;font:inherit}
+  .toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0}
+  .switch{position:relative;width:52px;height:30px;flex:none}
+  .switch input{opacity:0;width:0;height:0}
+  .slider{position:absolute;inset:0;background:#2a3647;border-radius:999px;transition:.2s}
+  .slider:before{content:"";position:absolute;height:24px;width:24px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+  .switch input:checked + .slider{background:var(--accent)}
+  .switch input:checked + .slider:before{transform:translateX(22px)}
+  .note{font-size:12px;color:var(--dim);line-height:1.55}
+  .warnbox{background:rgba(248,113,113,.08);border:1px solid rgba(248,113,113,.45);border-radius:12px;padding:12px;margin-top:12px}
+  .warnbox b{color:var(--danger)}
+  .okbox{background:rgba(52,211,153,.07);border:1px solid rgba(52,211,153,.35);border-radius:12px;padding:12px}
+  #log{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--dim);
+       background:#070b10;border:1px solid var(--line);border-radius:10px;padding:10px;max-height:150px;overflow:auto;white-space:pre-wrap}
+  .hidden{display:none}
+  .mini{font-size:11px;color:var(--dim)}
+  a{color:var(--accent2)}
+  .tag{font-size:10px;font-weight:700;padding:2px 7px;border-radius:6px;background:rgba(251,191,36,.15);color:var(--warn);border:1px solid rgba(251,191,36,.4)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">L</div>
+    <div>
+      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v39</span></h1>
+      <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
+    </div>
+    <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+      <div class="pill"><span class="dot" id="statusDot"></span><span id="statusTxt">Disconnected</span></div>
+      <div class="pill">📡 frames: <b id="rxCount" style="color:var(--txt)">0</b></div>
+    </div>
+  </header>
+
+  <div class="card" id="connectCard">
+    <div class="row" style="align-items:center">
+      <button class="primary" id="btnConnect" style="font-size:16px;padding:15px 22px">🔗 Connect to bike</button>
+      <button id="btnDisconnect" disabled>Disconnect</button>
+      <span class="mini" id="devName"></span>
+    </div>
+    <div id="msg" class="warnbox hidden" style="margin-top:12px"></div>
+
+    <div id="btReady" class="okbox hidden" style="margin-top:12px">
+      <b>✓ Bluetooth ready.</b> Turn the bike on, keep it within a metre, then tap <b>Connect to bike</b> and
+      pick your bike from the list (it may show as a code like <b>DX…</b>, <b>BF…</b> or your bike's name — not
+      always "Lekker"). If you don't see it, make sure the bike is powered on and not connected in the Bafang/SwiftFlow app.
+    </div>
+
+    <div id="unsupported" class="warnbox hidden" style="margin-top:12px">
+      <b>This browser can't do Web Bluetooth.</b>
+      <div class="note" style="margin-top:6px" id="unsupMsg"></div>
+    </div>
+
+    <details id="iphoneHelp" style="margin-top:12px">
+      <summary style="cursor:pointer;color:var(--accent2);font-weight:600">📱 iPhone / Bluefy setup — tap for steps</summary>
+      <div class="note" style="margin-top:10px">
+        Safari and Chrome on iPhone <b>cannot</b> do Bluetooth. Use the free <b>Bluefy – Web BLE Browser</b> app:
+        <ol style="padding-left:18px;margin:8px 0">
+          <li>Install <b>Bluefy</b> from the App Store.</li>
+          <li>Save this <code>lekkerflow.html</code> file into the <b>Files</b> app (e.g. "On My iPhone" or iCloud Drive). AirDrop from a Mac also works.</li>
+          <li>Open <b>Bluefy</b> → tap its <b>folder / open-file</b> icon → browse to the file in Files → open it. (Or in the Files app, long-press the file → <b>Share</b> → <b>Bluefy</b>.)</li>
+          <li>Allow Bluetooth when iOS asks. Power on the bike, tap <b>Connect to bike</b>, pick it from the list.</li>
+        </ol>
+        The first time, iOS asks for Bluetooth permission for Bluefy — if you miss it, enable it in
+        <b>Settings → Bluefy → Bluetooth</b>.
+      </div>
+    </details>
+  </div>
+
+  <!-- DASHBOARD -->
+  <div id="dash" class="hidden">
+    <div class="card">
+      <div class="grid">
+        <div class="metric speedbig"><div class="lbl">Speed</div><div class="val"><span id="mSpeed">0.0</span><span class="u">km/h</span></div></div>
+        <div class="metric"><div class="lbl">Battery</div><div class="val"><span id="mBatt">–</span><span class="u">%</span></div>
+          <div class="bar"><i id="battBar"></i></div>
+          <div class="mini" id="mBattV" style="margin-top:6px">– V</div></div>
+        <div class="metric"><div class="lbl">Motor power</div><div class="val"><span id="mPower">0</span><span class="u">W</span></div>
+          <div class="mini" id="mCurrent" style="margin-top:6px">– A</div></div>
+        <div class="metric"><div class="lbl">Range est.</div><div class="val"><span id="mRange">–</span><span class="u">km</span></div>
+          <div class="mini" id="mCad" style="margin-top:6px">cadence – rpm</div></div>
+      </div>
+    </div>
+
+    <!-- TRIP COMPUTER -->
+    <div class="card">
+      <h2>Trip computer</h2>
+      <div class="grid">
+        <div class="metric"><div class="lbl">Distance</div><div class="val"><span id="tDist">0</span><span class="u" id="tDistU">m</span></div>
+          <div class="mini" id="tGpsDist" style="margin-top:6px">&nbsp;</div></div>
+        <div class="metric"><div class="lbl">Ride time</div><div class="val" style="font-size:22px"><span id="tTime">0:00</span></div>
+          <div class="mini" id="tTimeTot" style="margin-top:6px">moving</div></div>
+        <div class="metric"><div class="lbl">Avg speed</div><div class="val" style="font-size:22px"><span id="tAvgSpd">0.0</span><span class="u">km/h</span></div>
+          <div class="mini" id="tMaxSpd" style="margin-top:6px">max 0.0</div></div>
+        <div class="metric"><div class="lbl">Avg power</div><div class="val" style="font-size:22px"><span id="tAvgPw">0</span><span class="u">W</span></div>
+          <div class="mini" id="tMaxPw" style="margin-top:6px">max 0</div></div>
+        <div class="metric"><div class="lbl">Energy used</div><div class="val" style="font-size:22px"><span id="tWh">0</span><span class="u">Wh</span></div>
+          <div class="mini" id="tBatt" style="margin-top:6px">battery –</div></div>
+        <div class="metric"><div class="lbl">Efficiency</div><div class="val" style="font-size:22px"><span id="tEff">–</span><span class="u">Wh/km</span></div>
+          <div class="mini" id="tRangeEff" style="margin-top:6px">range –</div></div>
+      </div>
+      <div class="mini" id="tNow" style="margin-top:8px;font-size:14px;color:var(--accent)">now: 0.0 km/h · 0 W</div>
+      <div class="mini" id="tCompare" style="margin-top:4px;display:none">bike vs GPS</div>
+      <div class="row" style="margin-top:10px;gap:8px">
+        <button class="primary" id="tStart" style="flex:2">▶ Start ride</button>
+        <button type="button" id="tReset" style="flex:1">Reset</button>
+      </div>
+      <div class="toggle" style="margin-top:8px"><span>Log GPS track <span class="mini">(route + GPS-accurate distance)</span></span>
+        <label class="switch"><input type="checkbox" id="tGps"><span class="slider"></span></label></div>
+      <div class="row" style="margin-top:8px;gap:8px">
+        <button type="button" id="tExpCsv" style="flex:1">⬇ CSV</button>
+        <button type="button" id="tExpGpx" style="flex:1">⬇ GPX</button>
+        <button type="button" id="tExpJson" style="flex:1">⬇ JSON</button>
+      </div>
+      <div class="mini" id="tStatus" style="margin-top:8px">Not recording. Start a ride to log speed, power &amp; efficiency.</div>
+      <canvas id="routeMap" width="600" height="220" style="width:100%;height:auto;margin-top:10px;border:1px solid var(--line);border-radius:10px;background:#0a1016;display:none"></canvas>
+    </div>
+
+    <!-- CONTROLS -->
+    <div class="card">
+      <h2>Ride controls</h2>
+      <div class="mini" style="margin:-4px 0 8px">Assist mode</div>
+      <div class="seg" id="pasSeg"></div>
+      <div class="toggle"><span>Headlight</span>
+        <label class="switch"><input type="checkbox" id="lightSw"><span class="slider"></span></label></div>
+      <div style="border-top:1px solid var(--line);padding-top:12px;margin-top:4px">
+        <button class="primary" id="btnFlashTest" style="width:100%" disabled>🔦 Headlight blink test</button>
+        <div class="mini" style="margin-top:8px">Blinks the headlight 3× so you can confirm the bike is really responding to commands.</div>
+      </div>
+    </div>
+
+    <!-- SETTINGS / SPEED -->
+    <div class="card">
+      <h2>Motor settings &amp; speed limit</h2>
+      <div class="grid" style="grid-template-columns:repeat(3,1fr)">
+        <div class="metric"><div class="lbl">Speed limit</div><div class="val" style="font-size:22px"><span id="sLimit">–</span><span class="u">km/h</span></div></div>
+        <div class="metric"><div class="lbl">Wheel</div><div class="val" style="font-size:22px"><span id="sWheel">–</span><span class="u">in</span></div></div>
+        <div class="metric"><div class="lbl">Assist levels</div><div class="val" style="font-size:22px"><span id="sPasNum">–</span></div></div>
+      </div>
+
+      <label class="field" for="inLimit">New speed limit (km/h)</label>
+      <input type="number" id="inLimit" min="1" max="60" step="0.5" value="25">
+      <div class="row" id="presets" style="margin-top:8px;gap:8px">
+        <button type="button" class="preset" data-v="25">25</button>
+        <button type="button" class="preset" data-v="32">32</button>
+        <button type="button" class="preset" data-v="38">38</button>
+        <button type="button" class="preset" data-v="40">40</button>
+        <button type="button" class="preset" data-v="60" id="btnUnlock">60 🔓</button>
+      </div>
+      <label class="field" for="inWheel">Wheel diameter</label>
+      <select id="inWheel"></select>
+      <label class="field" for="inCirc">Your <b>real</b> wheel circumference (mm) — true size, for GPS-accurate speed</label>
+      <input type="number" id="inCirc" min="400" max="2510" step="1" value="2258">
+
+      <div style="border-top:1px solid var(--line);padding-top:12px;margin-top:14px">
+        <div class="mini" style="font-weight:700;color:var(--accent)">Derestriction</div>
+        <div class="mini" style="margin:4px 0 8px">Fools the controller so it keeps assisting past its ~30&nbsp;km/h cutoff — the software version of a SpeedBox dongle. Turn on <b>Log GPS track</b> (trip card) to verify real speed.</div>
+        <label class="field" for="inDeMethod">Method</label>
+        <select id="inDeMethod">
+          <option value="off">Off — stock</option>
+          <option value="code">Wheel-size code — fool the limiter (keeps speedo accurate)</option>
+          <option value="circ">Circumference — scales reported speed (didn't work on this bike)</option>
+        </select>
+        <div id="deCodeWrap" style="display:none">
+          <label class="field" for="inDeCode">Tell the controller its wheel is</label>
+          <select id="inDeCode"></select>
+          <div class="mini" style="margin-top:4px">Smaller than your real wheel = the controller under-reads speed and assists to a higher real speed. Your real wheel is 29″.</div>
+        </div>
+        <div id="deCircWrap" style="display:none">
+          <label class="field" for="inDerestrict">Circumference factor</label>
+          <select id="inDerestrict">
+            <option value="1">Off</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+            <option value="1.75">1.75×</option>
+            <option value="2">2.0×</option>
+          </select>
+        </div>
+        <div class="mini" id="deInfo" style="margin-top:8px">&nbsp;</div>
+        <div class="row" style="margin-top:8px">
+          <button class="primary" id="btnDerestrict" disabled>Apply derestriction</button>
+          <button type="button" id="btnDerestrictOff" disabled>Remove</button>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:14px">
+        <button class="primary" id="btnWriteSpeed" disabled>Write speed settings to motor</button>
+        <button id="btnReadSpeed" disabled>Re-read</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" id="btnDeepScan" disabled>🔬 Deep scan (find the real speed cap)</button>
+      </div>
+      <div class="mini" style="margin-top:4px">Reads the controller's hidden parameter blocks (per-level speed-limit table 0x6011, absolute cap 0x6018). When it finishes, the full capture appears below — tap <b>Copy</b> and paste it back. This is how we locate the locked cutoff.</div>
+      <div id="scanResult" class="hidden" style="margin-top:10px">
+        <div class="row" style="align-items:center;gap:8px">
+          <button class="primary" id="btnCopyScan">📋 Copy scan</button>
+          <button id="btnShareScan">⬆ Share / download file</button>
+          <span id="scanCopyMsg" class="mini"></span>
+        </div>
+        <textarea id="scanText" readonly spellcheck="false" style="width:100%;height:180px;margin-top:8px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:pre;overflow:auto;background:#0b0f14;color:#cfe;border:1px solid var(--line);border-radius:8px;padding:8px"></textarea>
+      </div>
+      <div style="margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:10px;background:#0b0f14">
+        <div style="font-weight:700;margin-bottom:2px">🛟 Backup &amp; restore</div>
+        <div class="mini">Save your current speed settings before changing anything. <b>Restore</b> rewrites the speed block (limit + wheel + circumference) exactly as saved — your safety net for any write.</div>
+        <div class="row" style="margin-top:8px">
+          <button class="primary" id="btnSaveBackup" disabled>💾 Save settings backup</button>
+          <button id="btnRestoreBackup" disabled>↩ Restore from backup</button>
+        </div>
+        <div id="bkStatus" class="mini" style="margin-top:6px">No backup saved yet.</div>
+      </div>
+      <div style="margin-top:12px;padding:12px;border:1px solid #6b4a12;border-radius:10px;background:#140f05">
+        <div style="font-weight:700;margin-bottom:2px">⚡ Persistent write <span class="mini" style="opacity:.7">(experimental · long shot)</span></div>
+        <div class="mini">Writes block 6011 with the per-level speed limit raised, via the real multi-frame write path. Your controller may <b>reject</b> it (firmware-locked) — in which case nothing changes. If it's accepted it may only last until a full power-off. <b>Read 6011 first</b> (run Deep scan), keep your backup, and a full power-cycle is the hard revert.</div>
+        <div class="row" style="margin-top:8px;align-items:center;gap:8px">
+          <label class="mini">Target km/h <input id="inWriteTarget" type="number" value="40" min="25" max="50" step="1" style="width:66px;margin-left:4px"></label>
+          <button id="btnWriteBlock" disabled>⚡ Write raised limit</button>
+        </div>
+        <div id="writeStatus" class="mini" style="margin-top:6px"></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnReadTuning" disabled>Read tuning params (for per-level tuning)</button>
+        <button id="btnReset" disabled>↩ Reset to factory (25 km/h)</button>
+      </div>
+      <label class="pill" style="margin-top:12px;display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px">
+        <input type="checkbox" id="autoMode" style="margin:0">
+        <span><b>Auto per-mode speed</b> — 🔵 light blue 25 · 🔷 dark blue 38 · 🟣 purple max. While connected, the cap follows the mode you select on the bike.</span>
+      </label>
+
+      <div class="warnbox">
+        <b>Read this before raising the limit.</b>
+        <div class="note" style="margin-top:6px">
+          On a public road a pedal-assist e-bike is legally capped (25&nbsp;km/h in the EU/UK/Australia,
+          20&nbsp;mph / 32&nbsp;km/h for some US classes). Lekker states that de-restricting the motor is
+          <b>illegal on public roads</b> and <b>voids your warranty and insurance</b>; it can also wear the
+          motor faster and may be unsafe on a bike not built for higher speed. Raise the limit only for private
+          land or a test bench, on a bike you own. You are responsible for how you use this.
+          <br><br>
+          <span class="tag">SPEED WRITE</span> The connection, telemetry, assist and lights are now
+          verified byte-for-byte against a real SwiftFlow capture of this bike. The speed-limit <i>write</i>
+          uses that same verified channel, but SwiftFlow hides the speed field so the exact write wasn't in the
+          capture — it's built from the open Bafang-CAN tooling and may still be refused by the controller.
+          It preserves your real wheel size/circumference and changes only the limit. Nothing here flashes
+          firmware — every change is reversible by writing the value back (default 25).
+        </div>
+      </div>
+
+      <div class="okbox" style="margin-top:12px">
+        <b>No-app route via the display (often easier):</b>
+        <div class="note" style="margin-top:6px">
+          Many Bafang displays (C-series, DPC, etc.) have a hidden settings menu. Typically: hold the
+          <b>+</b> and <b>–</b> buttons together (or <b>M</b> + <b>+</b>) for a few seconds to open settings,
+          scroll to the password / <i>Set</i> screen and enter <b>0512</b> (some units use <b>1919</b>). That
+          unlocks the parameters page, where <b>Speed Limit</b> and <b>Wheel Size</b> can be set directly on
+          the screen — no phone needed. The exact button combo depends on your display model, so check your
+          Bafang display manual. SwiftFlow / Bafang Go itself normally hides these fields, which is why the
+          display code exists. The same legal and warranty warning above applies to this route too.
+        </div>
+      </div>
+    </div>
+
+    <!-- BATTERY / BMS -->
+    <div class="card">
+      <h2>Battery health (BMS)</h2>
+      <div class="grid">
+        <div class="metric"><div class="lbl">State of health</div><div class="val" style="font-size:24px"><span id="bSoh">–</span><span class="u">%</span></div></div>
+        <div class="metric"><div class="lbl">Charge cycles</div><div class="val" style="font-size:24px"><span id="bCyc">–</span></div></div>
+        <div class="metric"><div class="lbl">Capacity</div><div class="val" style="font-size:20px"><span id="bCap">–</span><span class="u">mAh</span></div><div class="mini" id="bCapDesign" style="margin-top:6px">design –</div></div>
+        <div class="metric"><div class="lbl">Pack</div><div class="val" style="font-size:20px"><span id="bLayout">–</span></div><div class="mini" id="bTemp" style="margin-top:6px">– °C</div></div>
+      </div>
+      <div class="mini" id="bController" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Raw CAN log</h2>
+      <div id="log"></div>
+      <div class="row" style="margin-top:10px"><button id="btnClearLog">Clear</button><button id="btnPoll">Poll bike (read all)</button><label class="pill"><input type="checkbox" id="logAll" style="margin:0 4px 0 0">log all frames (for debugging)</label></div>
+    </div>
+  </div>
+
+  <p class="mini" style="text-align:center;margin-top:18px">
+    LekkerFlow is an independent tool for your own bike. Not affiliated with Lekker or Bafang.
+    Protocol from public reverse-engineering projects (OpenBafangTool, bafang_canable_pro, insync-rower).
+  </p>
+</div>
+
+<script>
+"use strict";
+/* ========================================================================
+   Minimal AES-128 (ECB) — WebCrypto has no ECB mode, so we implement the
+   block cipher directly. Used exactly as the bike's PairLink bridge does:
+   fixed key "bafangOTAcontrol" for the handshake, dynamic key for data.
+   ===================================================================== */
+const AES = (() => {
+  const S=[],IS=[],RCON=[1];
+  (function(){
+    let p=1,q=1;
+    do{ p=p^(p<<1)^(p&0x80?0x11b:0); p&=0xff;
+        q^=q<<1;q^=q<<2;q^=q<<4;q&=0xff;q^=(q&0x80)?0x09:0;
+        const x=q^((q<<1|q>>7)&0xff)^((q<<2|q>>6)&0xff)^((q<<3|q>>5)&0xff)^((q<<4|q>>4)&0xff);
+        S[p]=(x^0x63)&0xff;
+    }while(p!==1);
+    S[0]=0x63;
+    for(let i=0;i<256;i++) IS[S[i]]=i;
+    for(let i=1;i<10;i++){ let v=RCON[i-1]<<1; if(v&0x100)v^=0x11b; RCON[i]=v&0xff; }
+  })();
+  const xt=a=>{let r=a<<1; if(r&0x100)r^=0x11b; return r&0xff;};
+  const mul=(a,b)=>{let r=0;for(let i=0;i<8;i++){if(b&1)r^=a;const h=a&0x80;a=(a<<1)&0xff;if(h)a^=0x1b;b>>=1;}return r;};
+  function expand(key){ // 16-byte key -> 176 bytes
+    const w=new Uint8Array(176); w.set(key);
+    for(let i=16;i<176;i+=4){
+      let a=w[i-4],b=w[i-3],c=w[i-2],d=w[i-1];
+      if(i%16===0){ const t=a; a=S[b]^RCON[i/16-1]; b=S[c]; c=S[d]; d=S[t]; }
+      w[i]=w[i-16]^a; w[i+1]=w[i-15]^b; w[i+2]=w[i-14]^c; w[i+3]=w[i-13]^d;
+    }
+    return w;
+  }
+  function encBlock(inp,w){
+    let s=inp.slice(0,16);
+    for(let i=0;i<16;i++)s[i]^=w[i];
+    for(let r=1;r<10;r++){
+      for(let i=0;i<16;i++)s[i]=S[s[i]];
+      s=shift(s); s=mix(s);
+      for(let i=0;i<16;i++)s[i]^=w[r*16+i];
+    }
+    for(let i=0;i<16;i++)s[i]=S[s[i]];
+    s=shift(s);
+    for(let i=0;i<16;i++)s[i]^=w[160+i];
+    return s;
+  }
+  function decBlock(inp,w){
+    let s=inp.slice(0,16);
+    for(let i=0;i<16;i++)s[i]^=w[160+i];
+    for(let r=9;r>0;r--){
+      s=ishift(s);
+      for(let i=0;i<16;i++)s[i]=IS[s[i]];
+      for(let i=0;i<16;i++)s[i]^=w[r*16+i];
+      s=imix(s);
+    }
+    s=ishift(s);
+    for(let i=0;i<16;i++)s[i]=IS[s[i]];
+    for(let i=0;i<16;i++)s[i]^=w[i];
+    return s;
+  }
+  // state is column-major in AES; we keep it row-major-ish but shiftRows must match.
+  function shift(s){const o=new Uint8Array(16);
+    for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=s[((c+r)%4)*4+r];return o;}
+  function ishift(s){const o=new Uint8Array(16);
+    for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=s[((c-r+4)%4)*4+r];return o;}
+  function mix(s){const o=new Uint8Array(16);
+    for(let c=0;c<4;c++){const i=c*4,a0=s[i],a1=s[i+1],a2=s[i+2],a3=s[i+3];
+      o[i]=xt(a0)^(xt(a1)^a1)^a2^a3; o[i+1]=a0^xt(a1)^(xt(a2)^a2)^a3;
+      o[i+2]=a0^a1^xt(a2)^(xt(a3)^a3); o[i+3]=(xt(a0)^a0)^a1^a2^xt(a3);}return o;}
+  function imix(s){const o=new Uint8Array(16);
+    for(let c=0;c<4;c++){const i=c*4,a0=s[i],a1=s[i+1],a2=s[i+2],a3=s[i+3];
+      o[i]=mul(a0,14)^mul(a1,11)^mul(a2,13)^mul(a3,9);
+      o[i+1]=mul(a0,9)^mul(a1,14)^mul(a2,11)^mul(a3,13);
+      o[i+2]=mul(a0,13)^mul(a1,9)^mul(a2,14)^mul(a3,11);
+      o[i+3]=mul(a0,11)^mul(a1,13)^mul(a2,9)^mul(a3,14);}return o;}
+  return {
+    expand,
+    ecbEncrypt(data,key){ const w=expand(key); const out=new Uint8Array(data.length);
+      for(let o=0;o<data.length;o+=16) out.set(encBlock(data.subarray(o,o+16),w),o); return out; },
+    ecbDecrypt(data,key){ const w=expand(key); const out=new Uint8Array(data.length);
+      for(let o=0;o<data.length;o+=16) out.set(decBlock(data.subarray(o,o+16),w),o); return out; }
+  };
+})();
+
+/* ========================================================================
+   Bafang / PairLink protocol
+   ===================================================================== */
+const SERVICE   = "49d554a6-76b1-11e9-8f9e-2a86e4085a59";
+const CH_TX      = "49d5571c-76b1-11e9-8f9e-2a86e4085a59"; // phone -> bike
+const CH_RX      = "49d5571d-76b1-11e9-8f9e-2a86e4085a59"; // bike  -> phone
+const CH_CONTROL = "49d55e56-76b1-11e9-8f9e-2a86e4085a59"; // handshake
+const FIXED_KEY  = new TextEncoder().encode("bafangOTAcontrol"); // 16 bytes
+// iOS/Bluefy returns characteristic UUIDs in UPPERCASE; desktop Chrome lowercase.
+// Always compare case-insensitively.
+const ueq=(a,b)=>String(a).toLowerCase()===String(b).toLowerCase();
+const DYNC_RAND1 = new Uint8Array([0x44,0x33,0x11,0x11]);
+
+// assist-level -> controller value tables
+const PAS = {3:[6,0,12,2,3],4:[6,0,1,12,21,3],5:[6,0,11,13,21,23,3],9:[6,0,1,11,12,13,2,21,22,23,3]};
+function pasTable(n){return PAS[n]||PAS[5];}
+
+const WHEELS=[["16",[0x00,0x01]],["18",[0x10,0x01]],["20",[0x40,0x01]],["22",[0x60,0x01]],
+  ["24",[0x80,0x01]],["26",[0xa0,0x01]],["27.5",[0xf0,0x01]],["28",[0x00,0x02]],["29",[0x20,0x02]],["700c",[0x00,0x02]]];
+
+function padZero(a){const n=Math.ceil(a.length/16)*16||16;const o=new Uint8Array(n);o.set(a);return o;}
+function padPkcs(a){const p=16-(a.length%16||16);const o=new Uint8Array(a.length+p);o.set(a);o.fill(p,a.length);return o;}
+function stripPkcs(a){const p=a[a.length-1];return (p>0&&p<=16)?a.subarray(0,a.length-p):a;}
+
+/* ========================================================================
+   Connection state machine
+   ===================================================================== */
+let device,txChar,rxChar,ctrlChar,dynKey=null,seed=DYNC_RAND1.slice();
+const writableChars=[];
+let kaTimer=null;
+let circTouched=false; // true once the user types their own circumference
+let dumpParams=false;  // when true, parseFrame logs every frame's group+bytes (param discovery)
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const tele={pasNum:5};
+const $=id=>document.getElementById(id);
+const hex=a=>Array.from(a,b=>b.toString(16).padStart(2,"0")).join(" ");
+
+function alertLine(t){const m=$("msg");m.textContent=t;m.classList.remove("hidden");}
+function clearLine(){$("msg").classList.add("hidden");}
+let scanCap=null; // when an array, log() also appends here (for the exportable deep-scan capture)
+let lastScanText=""; // full text of the last deep scan, for the Copy / Share buttons
+function log(msg){const el=$("log");el.textContent=(new Date().toLocaleTimeString()+"  "+msg+"\n"+el.textContent).slice(0,8000); if(scanCap)scanCap.push(msg);}
+function setStatus(on,txt){$("statusDot").classList.toggle("on",on);$("statusTxt").textContent=txt;}
+
+function isIOS(){return /iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);}
+function checkSupport(){
+  if(!navigator.bluetooth){
+    $("unsupported").classList.remove("hidden");
+    $("btnConnect").disabled=true;
+    $("unsupMsg").innerHTML = isIOS()
+      ? "You're in Safari or Chrome on iPhone — these don't support Web Bluetooth. Open this file in the free <b>Bluefy</b> app instead (see the iPhone setup steps above)."
+      : "Open this file in Chrome or Edge (Android/desktop), or Bluefy on iOS. It will not work inside the Claude app's preview pane.";
+    return false;
+  }
+  $("btReady").classList.remove("hidden");
+  return true;
+}
+
+async function connect(){
+  if(!checkSupport())return;
+  clearLine();
+  try{
+    log("Requesting device…");
+    // Show ALL nearby BLE devices: many Bafang/PairLink modules don't advertise the
+    // service UUID, so a filter can hide the bike (especially on iOS/Bluefy). The user
+    // picks their bike from the list; we still request access to the PairLink service.
+    device=await navigator.bluetooth.requestDevice({
+      acceptAllDevices:true,
+      optionalServices:[SERVICE]
+    });
+    $("devName").textContent=device.name||device.id;
+    device.addEventListener("gattserverdisconnected",onDisconnect);
+    setStatus(false,"Connecting…");
+    $("dash").classList.remove("hidden"); // reveal the dashboard (and log) now, so errors are visible
+    // Randomize the handshake seed each session (the real app does this; a fixed
+    // seed yields the same session key every time and can trip replay protection).
+    seed=crypto.getRandomValues(new Uint8Array(4));
+    const server=await device.gatt.connect();
+    await sleep(300); // iOS/Bluefy: let the link settle before service discovery
+    let svc;
+    for(let a=0;a<3 && !svc;a++){
+      try{ svc=await server.getPrimaryService(SERVICE); }
+      catch(e){ log("service discovery retry "+(a+1)+": "+e.message); await sleep(500); }
+    }
+    if(!svc){
+      log("No Bafang PairLink service found after 3 tries.");
+      setStatus(false,"Wrong device");
+      try{device.gatt.disconnect();}catch(_){}
+      $("btnConnect").disabled=false;
+      alertLine("Couldn't find the bike's Bluetooth service. Make sure no other app or tab is already connected to the bike, then tap Connect again.");
+      return;
+    }
+    // Resolve characteristics. iOS/Bluefy may hand back a PARTIAL list (or none)
+    // until GATT discovery settles, so retry — re-fetching the service each pass —
+    // until the control characteristic appears.
+    let chars=[];
+    for(let a=0;a<6;a++){
+      try{ chars=await svc.getCharacteristics(); }catch(e){ chars=[]; }
+      for(const u of [CH_TX,CH_RX,CH_CONTROL]){
+        if(chars.find(x=>ueq(x.uuid,u))) continue;
+        try{ const c=await svc.getCharacteristic(u); if(c) chars.push(c); }catch(_){}
+      }
+      if(chars.find(x=>ueq(x.uuid,CH_CONTROL))) break;
+      log("control characteristic not visible yet — retry "+(a+1)+"/6");
+      await sleep(700);
+      try{ svc=await server.getPrimaryService(SERVICE); }catch(_){}
+    }
+    writableChars.length=0;
+    log("=== GATT: "+chars.length+" characteristics found ===");
+    for(const ch of chars){
+      const p=ch.properties;
+      if(p.write||p.writeWithoutResponse) writableChars.push(ch);
+      const flags=[p.notify&&"notify",p.indicate&&"indicate",p.write&&"write",
+                   p.writeWithoutResponse&&"writeNR",p.read&&"read"].filter(Boolean).join(",");
+      log("  "+ch.uuid.slice(0,8)+"  ["+flags+"]");
+      // keep references to the known roles
+      if(ueq(ch.uuid,CH_TX))txChar=ch;
+      if(ueq(ch.uuid,CH_CONTROL))ctrlChar=ch;
+      if(ueq(ch.uuid,CH_RX))rxChar=ch;
+      // subscribe to EVERY notify/indicate characteristic so we catch telemetry
+      if(p.notify||p.indicate){
+        try{
+          await ch.startNotifications();
+          await sleep(120); // iOS: breathe between notification subscriptions
+          const uid=ch.uuid.slice(0,8);
+          ch.addEventListener("characteristicvaluechanged",ev=>{
+            if(ueq(ch.uuid,CH_CONTROL)){ onControl(ev); return; }
+            const raw=new Uint8Array(ev.target.value.buffer);
+            rxCount++; const c=$("rxCount"); if(c)c.textContent=rxCount;
+            if($("logAll").checked) log("← ["+uid+"] "+raw.length+"B "+hex(raw));
+            if(ueq(ch.uuid,CH_RX)) onData(ev); // decode the known data channel
+          });
+          log("  subscribed → "+ch.uuid.slice(0,8));
+        }catch(e){ log("  notify FAIL on "+ch.uuid.slice(0,8)+": "+e.message); }
+      }
+    }
+    if(!ctrlChar){ throw new Error("control characteristic (49d55e56) not found — can't handshake"); }
+    if(!rxChar){ log("⚠ RX telemetry characteristic not found — data may not stream"); }
+    log("Connected. Starting handshake…");
+    setStatus(true,"Connected");
+    $("btnConnect").disabled=true;$("btnDisconnect").disabled=false;
+    $("dash").classList.remove("hidden");
+    // Step 1: hello on CONTROL channel (queued, fixed key, PKCS)
+    await sendCtrl([0x01,...seed]);
+    log("→ hello 01 "+hex(seed));
+  }catch(e){
+    log("ERROR "+e.message);
+    setStatus(false,"Error");
+    alertLine("Connection error: "+e.message+"  — tap Connect to try again.");
+    try{device?.gatt?.disconnect();}catch(_){}
+    $("btnConnect").disabled=false;$("btnDisconnect").disabled=true;
+  }
+}
+
+// Control channel uses the FIXED key with PKCS padding — queued like everything else.
+function sendCtrl(bytes){ return gattOp(()=>ctrlChar.writeValue(AES.ecbEncrypt(padPkcs(new Uint8Array(bytes)),FIXED_KEY))); }
+
+// Full handshake (verified from a real SwiftFlow capture):
+//   app→ 01+seed | bike← 02.. | app→ 08 | bike← 09 f0 00 | app→ 12 | bike← 13 03 → READY
+function onControl(ev){
+  const ct=new Uint8Array(ev.target.value.buffer);
+  let resp;
+  try{ resp=stripPkcs(AES.ecbDecrypt(ct,FIXED_KEY)); }catch(e){ return; }
+  log("← ctrl "+hex(resp));
+  if(resp[0]===0x02 && resp.length>=11){
+    const k=new Uint8Array(16);
+    for(let i=0;i<4;i++){ k[i*3]=seed[i]; k[i*3+1]=resp[1+i]; k[i*3+2]=resp[5+i]; }
+    k[12]=0x55;k[13]=0xaa;k[14]=resp[9];k[15]=resp[10];
+    dynKey=k;
+    log("dynamic key ready: "+hex(k));
+    sendCtrl([0x08]).then(()=>log("→ confirm 08")).catch(e=>log("ctrl err "+e.message));
+  } else if(resp[0]===0x09){          // bike acked step 1, send step 2
+    sendCtrl([0x12]).then(()=>log("→ confirm 12")).catch(e=>log("ctrl err "+e.message));
+  } else if(resp[0]===0x13){          // bike ready
+    onReady();
+  }
+}
+
+function onReady(){
+  log("=== READY — telemetry & controls live ===");
+  setStatus(true,"Ready");
+  $("btnWriteSpeed").disabled=false;$("btnReadSpeed").disabled=false;$("btnFlashTest").disabled=false;
+  $("btnReadTuning").disabled=false;$("btnReset").disabled=false;
+  $("btnDerestrict").disabled=false;$("btnDerestrictOff").disabled=false;
+  $("btnDeepScan").disabled=false;
+  $("btnSaveBackup").disabled=false;
+  $("btnWriteBlock").disabled=false;
+  try{ if(localStorage.getItem("lf_settings_backup")) $("btnRestoreBackup").disabled=false; }catch(e){}
+  startKeepalive();
+  tele.pasRaw=null;            // force the next mode frame to count as a change (re-applies auto on reconnect)
+  setTimeout(readSpeed,400);   // pull the real limit fast so the tile doesn't sit on the default
+  if($("autoMode") && $("autoMode").checked) log("⚙ auto per-mode is ON — cap will be set to match your mode");
+}
+
+// The app must stream a keepalive (~5 Hz) or the bike goes quiet.
+function startKeepalive(){
+  stopKeepalive();
+  // hold off keepalive while a multi-frame block transfer is live, so our per-frame
+  // ACKs go out immediately instead of queuing behind keepalives (that delay stalled
+  // every block read after sequence-0 and drew ERROR_ACKs from the controller).
+  kaTimer=setInterval(()=>{ if(dynKey && gattPending<2 && Date.now()-lastMfMs>700) sendData(new Uint8Array([0x13,0xf8,0x3d,0x05,0x01,0x00])); },200);
+}
+function stopKeepalive(){ if(kaTimer){clearInterval(kaTimer);kaTimer=null;} }
+
+let rxCount=0;
+function onData(ev){
+  const ct=new Uint8Array(ev.target.value.buffer);
+  if(!dynKey) return;
+  if(ct.length%16!==0) return;
+  let buf; try{ buf=stripPkcs(AES.ecbDecrypt(ct,dynKey)); }catch(e){ return; }
+  if(scanCap) scanCap.push("rx "+hex(buf)); // full raw notification for the deep-scan export
+  if($("logAll").checked) log("   rx "+hex(buf));
+  // a notification packs several CAN sub-frames: [node,b1,cmd,sub,dlc, dlc bytes]
+  let o=0;
+  while(o+5<=buf.length){
+    const dlc=buf[o+4];
+    if(o+5+dlc>buf.length) break;
+    const fr=buf.subarray(o,o+5+dlc);
+    if(!handleMultiframe(fr)) parseFrame(fr);
+    o+=5+dlc;
+  }
+}
+
+// Multi-frame block transfer (64-byte controller parameter blocks).
+// op = b1&7: 4=START(carries length), 5=DATA, 6=END. Each frame MUST be ACKed
+// with a NORMAL_ACK (op 2) or the controller won't send the next one — that ACK
+// is exactly what the old scan was missing, so only the length header ever arrived.
+let mfBuf={}, lastMfMs=0, mfSrcNode=0x13, mfAckMode=2; // deep-scan knobs; ackMode 0=none 1=seq-id 2=block-id
+function handleMultiframe(f){
+  if(f.length<5) return false;
+  const src=f[0]&0x1f, op=f[1]&0x07, cmd=f[2], sub=f[3], dlc=f[4];
+  // write-ACK detection: a pending multi-frame WRITE resolves on any NORMAL_ACK (op2,
+  // accepted) or ERROR_ACK (op3, rejected) from the controller (node 2). This controller
+  // echoes the *frame* id (cmd0/subN), not the block id, so we match on src+op, not cmd/sub.
+  if(curWrite && src===2 && (op===2||op===3)){
+    if(curWrite.result===null) curWrite.result = op===2?"ack":"err";
+    const ln="  ✍ write "+(op===2?"NORMAL_ACK":"ERROR_ACK")+" src"+src+" cmd"+cmd.toString(16)+"/"+("0"+sub.toString(16)).slice(-2);
+    log(ln); if(scanCap) scanCap.push(ln); return true;
+  }
+  if(op===3){ // ERROR_ACK — controller rejected something; log it, don't treat as data
+    const ln="  ⚠ ERROR_ACK src"+src+" cmd"+cmd.toString(16)+" sub"+("0"+sub.toString(16)).slice(-2);
+    if(dumpParams) log(ln); if(scanCap) scanCap.push(ln); return true;
+  }
+  if(op!==4 && op!==5 && op!==6) return false;
+  lastMfMs=Date.now();                 // pause keepalive so the ACK below isn't queued behind it
+  const data=f.subarray(5,5+dlc);
+  if(mfAckMode){ // NORMAL_ACK back to source
+    let ac=cmd, as=sub;
+    // mode 2: ack DATA/END frames with the BLOCK id (cmd/sub from START), not the sequence index —
+    // the START-ack (which carries the block id) works, so the controller likely wants that echoed.
+    if(op!==4 && mfAckMode===2 && mfBuf[src]){ ac=mfBuf[src].cmd; as=mfBuf[src].sub; }
+    sendData(new Uint8Array([mfSrcNode,(src<<3)|0x02,ac,as,0x01,0x00]));
+  }
+  if(op===4){ // START: payload is the length. Keep chunks if this is a retry of the SAME block,
+    // so a second read fills the gaps instead of wiping a nearly-complete buffer.
+    if(!(mfBuf[src] && mfBuf[src].cmd===cmd && mfBuf[src].sub===sub && !mfBuf[src]._done))
+      mfBuf[src]={cmd,sub,chunks:{},len:data[0]||0};
+  }
+  else {
+    const st=mfBuf[src];
+    if(st){ st.chunks[sub]=Array.from(data);                         // place by sequence index (dedupes repeats)
+      const need=Math.ceil((st.len||64)/8);
+      const have=Object.keys(st.chunks).length;
+      // controller ERROR_ACKs instead of sending a real END, so finalize once all
+      // expected chunks are in, or on an explicit END (op 6). Keep the buffer (marked
+      // _done) so the scanner can see it completed and stop retrying.
+      if(op===6 || have>=need){ finalizeBlock(src,st); } }
+  }
+  if(scanCap) scanCap.push("  MF op"+op+" src"+src+" cmd"+cmd.toString(16)+" sub"+("0"+sub.toString(16)).slice(-2)+" [ack"+mfAckMode+"] ["+hex(data)+"]");
+  return true;
+}
+// assemble buffered chunks (keyed by sequence index) into a byte array, placing each at index*8
+function assembleBlock(st){
+  const b=[]; for(const k of Object.keys(st.chunks)){ const off=(+k)*8, d=st.chunks[k];
+    for(let i=0;i<d.length;i++) b[off+i]=d[i]; }
+  for(let i=0;i<b.length;i++) if(b[i]==null) b[i]=0;
+  return b;
+}
+let lastBlocks={}; // id(hex) -> {bytes,len} most-recently assembled block (for backup / writes)
+let curWrite=null; // {cmd,sub,result} during a multi-frame write; result set by the controller's ACK
+function finalizeBlock(src,st){
+  if(st._done) return; st._done=true;
+  const b=assembleBlock(st), id=("000"+(((st.cmd<<8)|st.sub)).toString(16)).slice(-4);
+  lastBlocks[id]={bytes:b.slice(), len:st.len||null};
+  // remember a good 6011 read on this device so a later (flaky) scan or session can still write
+  if(id==="6011" && b.length>=56){ try{ localStorage.setItem("lf_6011", b.slice(0,56).map(x=>("0"+x.toString(16)).slice(-2)).join(" ")); }catch(e){} }
+  const line="★ BLOCK "+id+" from node "+src+" ("+b.length+"B of "+(st.len||"?")+"): "+b.map(x=>("0"+x.toString(16)).slice(-2)).join(" ");
+  log(line); if(scanCap) scanCap.push(line);
+  decodeBlock(st.cmd,st.sub,b);
+}
+// finalize whatever chunks arrived for a block even if it never completed (called after a read window)
+function flushBlock(src){ const st=mfBuf[src]; if(st && !st._done && Object.keys(st.chunks).length){ finalizeBlock(src,st); } delete mfBuf[src]; }
+function decodeBlock(cmd,sub,b){
+  const u=i=>b[i]??0, le=i=>((b[i]??0)|((b[i+1]??0)<<8)), out=[];
+  if(b.length>=64){ const ck=b.slice(0,63).reduce((s,x)=>(s+x)&0xff,0);
+    out.push("checksum byte63="+u(63)+" computed="+ck+(ck===u(63)?" ✓":" ✗")); }
+  if(cmd===0x60 && (sub===0x06||sub===0x11)){ // Parameter1 / params layout
+    out.push("★ Speed-limited flag (off36) = "+u(36)+(u(36)?"  (ON — limiter enforced)":"  (OFF)"));
+    let cur=[],spd=[]; for(let i=0;i<9;i++){cur.push(u(40+i));spd.push(u(49+i));}
+    out.push("★ per-level current% (40-48) = ["+cur.join(",")+"]");
+    out.push("★ per-level SPEED%   (49-57) = ["+spd.join(",")+"]");
+    out.push("system_voltage(0)="+u(0)+" current_limit(1)="+u(1)+" displayless(58)="+u(58));
+  }
+  if(cmd===0x60 && sub===0x18){ // Do-it-yourself absolute caps
+    out.push("★ abs speed cap1 (4-5) = "+(le(4)/10).toFixed(1)+" km/h · cap2 (8-9) = "+(le(8)/10).toFixed(1)+" km/h");
+  }
+  for(const l of out){ log("   ⚙ "+l); if(scanCap) scanCap.push("   ⚙ "+l); }
+}
+
+function u16(f,i){return f[i]|(f[i+1]<<8);}
+function s16(f,i){const v=u16(f,i);return v>0x7fff?v-0x10000:v;}
+
+function parseFrame(f){
+  if(f.length<6)return;
+  tele.lastRxMs=Date.now(); // freshness for the trip computer's integrators
+  const cmd=f[2],sub=f[3],g=(cmd<<8)|sub;
+  const d=i=>f[5+i]??0;
+  if(dumpParams) log("   ["+("0000"+g.toString(16)).slice(-4)+"] dlc"+f[4]+"  "+hex(f.subarray(5)));
+  switch(g){
+    case 0x3201:{ // speed / current / voltage / temps
+      tele.speed=(d(0)|(d(1)<<8))/100;
+      tele.current=(d(2)|(d(3)<<8))/100;
+      tele.voltage=(d(4)|(d(5)<<8))/100;
+      $("mSpeed").textContent=trueSpeed().toFixed(1); // app-side derestriction correction
+      $("mCurrent").textContent=tele.current.toFixed(1)+" A";
+      $("mBattV").textContent=tele.voltage.toFixed(1)+" V";
+      $("mPower").textContent=Math.max(0,Math.round(tele.voltage*tele.current));
+      break; }
+    case 0x3200:{ // battery%, trip, cadence, range
+      const b=d(0); tele.batt=b; $("mBatt").textContent=b;$("battBar").style.width=Math.max(0,Math.min(100,b))+"%";
+      $("mCad").textContent="cadence "+d(3)+" rpm";
+      const r=d(6)|(d(7)<<8);
+      if(r!==0xffff){ tele.exactRange=true; $("mRange").textContent=(r/100).toFixed(0); }
+      break; }
+    case 0x3203:{ // speed limit / wheel code / circumference
+      const lim=(d(0)|(d(1)<<8))/100, circ=d(4)|(d(5)<<8);
+      tele.speedLimit=lim; tele.wheelCode=[d(2),d(3)]; tele.circ=circ;
+      if(!tele.origCode) tele.origCode=[d(2),d(3)]; // remember the real wheel code for a clean Remove
+      $("sLimit").textContent=lim.toFixed(0);
+      $("sWheel").textContent=guessWheel(circ);
+      if(document.activeElement!==$("inLimit")){ $("inLimit").value=lim.toFixed(1); if(typeof markPreset==="function")markPreset(); }
+      // NOTE: do NOT copy the bike's programmed circ into inCirc — inCirc holds your REAL wheel size.
+      // The bike's programmed value is what we derestrict; speedFactor() uses both to correct the display.
+      if(typeof updateDeInfo==="function") updateDeInfo();
+      break; }
+    case 0x320c:{ const n=d(0); if([3,4,5,9].includes(n)){tele.pasNum=n;$("sPasNum").textContent=n;renderPas();} break; }
+    case 0x3206:{ const lv=d(0); if(lv!==tele.pasRaw){ tele.pasRaw=lv; log("⚙ assist mode code = 0x"+("0"+lv.toString(16)).slice(-2)); applyModeSpeed(lv); } markPas(); break; }
+    case 0x3400:{ // BMS: full cap, remaining, rel%, abs%, SOH — this bike reports % here
+      const full=u16(f,5+0), rem=u16(f,5+2), rel=d(4), soh=d(6);
+      $("bCap").textContent=rem;
+      $("bCapDesign").textContent="full "+full+" mAh";
+      $("bSoh").textContent=soh;
+      // main battery % tile comes from the BMS (group 0x3200 isn't broadcast at idle)
+      tele.batt=rel; $("mBatt").textContent=rel; $("battBar").style.width=Math.max(0,Math.min(100,rel))+"%";
+      // remaining energy (Wh) — used for range estimates and the trip range-left figure
+      if(tele.voltage){ tele.remWh=(rem/1000)*tele.voltage; if(!tele.exactRange) $("mRange").textContent="~"+Math.round(tele.remWh/10); }
+      break; }
+    case 0x6011:{ // controller conParams_1 — per-assist-level limit table (if delivered whole)
+      const n=f.length-5;
+      if(n>=58){
+        let cur=[],spd=[]; for(let i=0;i<9;i++){cur.push(d(40+i));spd.push(d(49+i));}
+        log("★ 6011 whole block ("+n+"B): Speed-limited flag(36)="+d(36));
+        log("★ 6011 per-level current% = ["+cur.join(",")+"]");
+        log("★ 6011 per-level speed%   = ["+spd.join(",")+"]");
+      }
+      break; }
+    case 0x6018:{ // controller conParams_8 — absolute speed caps (0.1 km/h)
+      const n=f.length-5;
+      if(n>=10){ log("★ 6018: speed cap1 = "+((d(4)|(d(5)<<8))/10).toFixed(1)+" km/h · cap2 = "+((d(8)|(d(9)<<8))/10).toFixed(1)+" km/h"); }
+      break; }
+    case 0x3401:{ $("bTemp").textContent=(d(4)-40)+" °C"; break; }
+    case 0x6400:{ $("bLayout").textContent=d(0)+"S"+d(1)+"P"; $("bCapDesign").textContent="design "+u16(f,5+2)+" mAh"; break; }
+    case 0x6401:{ $("bCyc").textContent=u16(f,5+0); break; }
+    case 0x0003:{ // controller model/serial ascii
+      const txt=new TextDecoder().decode(f.subarray(5)).replace(/\0.*$/,"").trim();
+      if(txt) $("bController").textContent="Controller: "+txt; break; }
+  }
+}
+function guessWheel(circ){
+  if(!circ)return "–";
+  let best="?",bd=1e9; const map={16:1300,18:1450,20:1589,22:1750,24:1900,26:2050,"27.5":2180,28:2200,29:2300};
+  for(const k in map){const diff=Math.abs(map[k]-circ);if(diff<bd){bd=diff;best=k;}} return best;
+}
+
+/* ---- controls ---- */
+// This bike's three real modes and their codes (confirmed from telemetry 0x3206).
+const MODES=[
+  {code:0x0c, name:"Light blue", color:"#38bdf8"},
+  {code:0x02, name:"Dark blue",  color:"#2563eb"},
+  {code:0x03, name:"Purple",     color:"#a855f7"},
+];
+function renderPas(){
+  const seg=$("pasSeg");seg.innerHTML="";
+  MODES.forEach(m=>{ const b=document.createElement("button");
+    b.textContent=m.name; b.dataset.code=m.code; b.style.setProperty("--mc",m.color);
+    b.onclick=()=>setAssist(m.code); seg.appendChild(b); });
+  markPas();
+}
+function markPas(){
+  document.querySelectorAll("#pasSeg button").forEach(b=>{
+    const on=+b.dataset.code===tele.pasRaw;
+    b.classList.toggle("sel",on);
+    b.style.background = on ? b.style.getPropertyValue("--mc") : "";
+    b.style.color = on ? "#06202a" : "";
+    b.style.borderColor = b.style.getPropertyValue("--mc");
+  });
+}
+// Command format verified from a real SwiftFlow capture:
+//   [0x13, 0x18(=DISPLAY<<3|WRITE), 0x6d, 0x00, 0x04, assist, light, spare]
+//   0xff in a slot = "leave unchanged". The assist byte is the mode code.
+async function setAssist(code){
+  if(!dynKey)return;
+  await sendData(new Uint8Array([0x13,0x18,0x6d,0x00,0x04,0xff,code&0xff,0xff,0xff]));
+  const m=MODES.find(x=>x.code===code);
+  log("→ set mode "+(m?m.name:("0x"+code.toString(16))));
+  tele.pasRaw=code; markPas(); applyModeSpeed(code);
+}
+async function setLight(on){
+  if(!dynKey)return;
+  await sendData(new Uint8Array([0x13,0x18,0x6d,0x00,0x04,0xff,0xff,on?1:0,0xff]));
+  log("→ light "+(on?"ON":"OFF"));
+}
+$("lightSw").onchange=()=>setLight($("lightSw").checked);
+
+// ONE global queue for EVERY Bluetooth operation (hello, handshake confirms,
+// keepalive, commands, reads). Web Bluetooth allows only one op in flight on a
+// device, so serializing them all is what stops "GATT operation already in
+// progress". A single retry covers any stray collision.
+let gattChain=Promise.resolve(), gattPending=0;
+function gattOp(fn){
+  gattPending++;
+  const run=gattChain.then(async()=>{
+    try{ return await fn(); }
+    catch(e){ if(/in progress|busy|already/i.test(e.message)){ await sleep(70); return await fn(); } throw e; }
+  });
+  gattChain=run.then(()=>{},()=>{});
+  run.then(()=>gattPending--,()=>gattPending--);
+  return run;
+}
+function sendData(frame){
+  if(!dynKey) return Promise.resolve();
+  const buf=AES.ecbEncrypt(padPkcs(frame),dynKey);
+  return gattOp(()=>chWrite(txChar,buf)).catch(e=>{ if($("logAll").checked)log("tx err "+e.message); });
+}
+async function chWrite(ch,buf){
+  try{
+    if(ch.properties.writeWithoutResponse && ch.writeValueWithoutResponse) return await ch.writeValueWithoutResponse(buf);
+    if(ch.writeValueWithResponse) return await ch.writeValueWithResponse(buf);
+    return await ch.writeValue(buf);
+  }catch(e){ return await ch.writeValue(buf); }
+}
+
+// Blink the headlight 3× as a clear proof-of-life test.
+async function flashTest(){
+  if(!dynKey){alertLine("Connect first.");return;}
+  log("=== headlight blink test ===");
+  for(let i=0;i<3;i++){ await setLight(true); await sleep(650); await setLight(false); await sleep(650); }
+  alertLine("Did the headlight blink 3 times? If yes, the connection fully works.");
+}
+
+/* ---- speed-limit write ---- */
+// reflect a new cap in the Motor-settings UI immediately (don't wait for telemetry)
+function showLimit(lim){
+  tele.speedLimit=lim;
+  const el=$("sLimit"); if(el) el.textContent=Math.round(lim);
+  if(document.activeElement!==$("inLimit")){ $("inLimit").value=(+lim).toFixed(1); markPreset(); }
+}
+// core writer used by both the manual button and the auto per-mode logic
+async function writeLimit(lim){
+  if(!dynKey)return;
+  const code=deCodeForWrite(); // wheel-code method fakes a smaller wheel here
+  const circ=programmedCircVal(); // circumference method shrinks this instead
+  const v=Math.round(lim*100);
+  // MotorSpeedParameters write → DRIVE_UNIT (node 2), op=WRITE(0): b1=(2<<3)|0=0x10
+  const frame=new Uint8Array([0x13,0x10,0x32,0x03,0x06, v&0xff,(v>>8)&0xff, code[0],code[1], circ&0xff,(circ>>8)&0xff]);
+  await sendData(frame);
+  log("→ WRITE speed "+lim+" km/h (wheel "+hex(code)+" circ "+circ+")  "+hex(frame));
+  showLimit(lim); // update the Motor-settings tile + input right away
+}
+async function writeSpeed(){
+  if(!dynKey)return;
+  await writeLimit(parseFloat($("inLimit").value)||25);
+  setTimeout(readSpeed,600);
+}
+
+// ----- app-managed per-mode speed -----
+// mode code (from telemetry 0x3206) → speed cap. Confirmed on this bike:
+//   light blue 0x0c = 25, dark blue 0x02 = 38, purple 0x03 = 60 (wide open)
+const MODE_SPEED={0x0c:25, 0x02:38, 0x03:60};
+async function applyModeSpeed(code){
+  if(!$("autoMode") || !$("autoMode").checked || !dynKey) return;
+  const lim=MODE_SPEED[code];
+  if(lim==null) return;                       // unknown mode → leave alone
+  if(Math.round(tele.speedLimit||0)===lim) return; // already there, no write
+  tele.speedLimit=lim;                        // optimistic, stops a double write
+  const name=lim===25?"light blue (legal)":lim===38?"dark blue":"purple (max)";
+  log("⚙ auto per-mode → "+name+" "+lim+" km/h");
+  await writeLimit(lim);
+  setTimeout(readSpeed,600);
+}
+async function readSpeed(){
+  if(!dynKey)return;
+  for(let i=0;i<3;i++){ await sendData(new Uint8Array([0x13,(0x02<<3)|0x01,0x32,0x03,0x00])); await sleep(250); }
+  log("→ read speed params ×3");
+}
+// Factory stock for this bike, read straight off it before anything was changed:
+// 25 km/h limit, wheel code c0 01, circumference 2249 mm.
+const FACTORY={lim:25, code:[0xc0,0x01], circ:2249};
+async function resetFactory(){
+  if(!dynKey)return;
+  if(!confirm("Reset speed settings to factory stock?\n\n• Speed limit 25 km/h\n• Standard wheel (2249 mm)\n\nThis returns the bike to legal/default.")) return;
+  const v=FACTORY.lim*100;
+  const frame=new Uint8Array([0x13,0x10,0x32,0x03,0x06, v&0xff,(v>>8)&0xff, FACTORY.code[0],FACTORY.code[1], FACTORY.circ&0xff,(FACTORY.circ>>8)&0xff]);
+  await sendData(frame);
+  log("↩ RESET to factory (25 km/h, 2249 mm)  "+hex(frame));
+  circTouched=false; $("inLimit").value="25"; markPreset();
+  $("inDerestrict").value="1"; if(typeof updateDeInfo==="function")updateDeInfo(); // derestriction off
+  try{localStorage.removeItem("lf_derestrict");}catch(e){}
+  setTimeout(readSpeed,600);
+}
+// ---- Backup & restore of the speed settings ----
+// Fully reversible: the 0x3203 block (speed limit + wheel code + circumference) is a plain
+// read/write, so we snapshot it and can write it back verbatim. We also record whatever of
+// block 6011 we could read, for your records (that block can't be written back byte-perfect
+// because the controller won't surrender its final 8 bytes — see notes).
+function currentBackup(){
+  return {
+    app:"LekkerFlow", kind:"settings-backup", version:$("verTag")?.textContent||"",
+    savedAt:new Date().toISOString(),
+    speed3203:{ limit_kmh: tele.speedLimit ?? null,
+      wheelCode: tele.origCode||tele.wheelCode||null,
+      wheelCodeLive: tele.wheelCode||null,
+      circ_mm: tele.circ ?? null },
+    mode: tele.pasRaw ?? null,
+    block6011: lastBlocks["6011"]? { hex:lastBlocks["6011"].bytes.map(x=>("0"+x.toString(16)).slice(-2)).join(" "), declaredLen:lastBlocks["6011"].len, bytesRead:lastBlocks["6011"].bytes.length } : null,
+    block6006: lastBlocks["6006"]? lastBlocks["6006"].bytes.map(x=>("0"+x.toString(16)).slice(-2)).join(" ") : null,
+    note:"Restore rewrites the 0x3203 speed block (limit/wheel/circ). 6011 is recorded for reference only."
+  };
+}
+function saveBackup(){
+  if(tele.speedLimit==null){ alertLine("Connect and let it read the current speed settings first (tap Re-read)."); return; }
+  const bk=currentBackup();
+  try{ localStorage.setItem("lf_settings_backup", JSON.stringify(bk)); }catch(e){}
+  $("bkStatus").textContent="Saved "+new Date(bk.savedAt).toLocaleString()+" — limit "+bk.speed3203.limit_kmh+" km/h, wheel "+hex(bk.speed3203.wheelCode||[])+", circ "+bk.speed3203.circ_mm+" mm";
+  $("btnRestoreBackup").disabled=false;
+  exportFile("lekker-settings-backup-"+stamp()+".json", JSON.stringify(bk,null,2), "application/json"); // runs in the tap → iOS-safe
+}
+async function restoreBackup(){
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  let bk; try{ bk=JSON.parse(localStorage.getItem("lf_settings_backup")||"null"); }catch(e){}
+  if(!bk||!bk.speed3203){ alertLine("No saved backup found on this device."); return; }
+  const s=bk.speed3203, lim=Math.round((s.limit_kmh||25)), code=s.wheelCode||[0xc0,0x01], circ=s.circ_mm||2249;
+  if(!confirm("Restore saved speed settings?\n\n• Speed limit "+lim+" km/h\n• Wheel code "+hex(code)+"\n• Circumference "+circ+" mm\n\n(Saved "+new Date(bk.savedAt).toLocaleString()+")")) return;
+  const v=Math.round(lim*100);
+  const frame=new Uint8Array([0x13,0x10,0x32,0x03,0x06, v&0xff,(v>>8)&0xff, code[0],code[1], circ&0xff,(circ>>8)&0xff]);
+  await sendData(frame);
+  log("↩ RESTORED backup: "+lim+" km/h, wheel "+hex(code)+", circ "+circ+"  "+hex(frame));
+  alertLine("Restored your saved speed settings ("+lim+" km/h).");
+  setTimeout(readSpeed,600);
+}
+// ---- Multi-frame WRITE (BESST sequence) ----
+// header WRITE_CMD(op0, data=len) → START(op4, bytes0-7) → MF(op5, cmd0/subIdx, 8B each)
+// → END(op6, cmd0/sub=idx, last 8B). Checksum8 (sum bytes0-62 &0xff) in byte63.
+function checksum8(b){ let s=0; for(let i=0;i<63;i++) s=(s+(b[i]||0))&0xff; return s; }
+async function writeBlock(cmd,sub,bytes){
+  const N=bytes.length;
+  curWrite={cmd,sub,result:null};
+  const send=f=>{ lastMfMs=Date.now(); return sendData(f); }; // lastMfMs holds keepalive off
+  await send(new Uint8Array([0x13,(2<<3)|0x00,cmd,sub,0x01,N&0xff])); await sleep(150); // WRITE_CMD header (len)
+  await send(new Uint8Array([0x13,(2<<3)|0x04,cmd,sub,0x08,...bytes.slice(0,8)])); await sleep(150); // START bytes0-7
+  let off=8, idx=0;
+  while(N-off>8){ await send(new Uint8Array([0x13,(2<<3)|0x05,0x00,idx,0x08,...bytes.slice(off,off+8)])); off+=8; idx++; await sleep(150); }
+  await send(new Uint8Array([0x13,(2<<3)|0x06,0x00,idx,(N-off)&0xff,...bytes.slice(off)])); // END last chunk
+  for(let i=0;i<20 && curWrite.result===null;i++) await sleep(100); // wait up to ~2s for the ACK
+  const r=curWrite.result; curWrite=null; return r; // "ack" | "err" | null
+}
+// The 6011 bytes 0-55 read identically every successful scan (stable factory config), so we
+// keep a known baseline to fall back on when a given scan's read comes up short (the transfer
+// is flaky and sometimes yields no chunks).
+const KNOWN_6011="24 0f 2f 00 7d b8 88 10 27 05 14 05 00 01 00 18 02 00 00 08 06 00 46 05 5e 0b 75 00 92 00 66 00 07 00 0c 24 01 00 00 00 1e 23 2a 32 39 41 48 5a 64 64 64 64 64 64 64 64";
+const hexToBytes=s=>s.trim().split(/\s+/).map(x=>parseInt(x,16));
+function base6011(){
+  if(lastBlocks["6011"] && lastBlocks["6011"].bytes.length>=56) return {bytes:lastBlocks["6011"].bytes.slice(), src:"this session's fresh read"};
+  try{ const s=localStorage.getItem("lf_6011"); if(s){ const b=hexToBytes(s); if(b.length>=56) return {bytes:b, src:"a saved earlier read on this device"}; } }catch(e){}
+  return {bytes:hexToBytes(KNOWN_6011), src:"the known factory baseline"};
+}
+// build a 64-byte 6011 image from the best available base (bytes 0-55), with per-level speed% raised.
+function build6011Payload(speedPct){
+  const base=base6011();
+  const b=base.bytes.slice(); while(b.length<64) b.push(0);
+  b[58]=1;                                            // displayless_mode ON (this bike has no display)
+  for(let i=49;i<=57;i++) b[i]=speedPct;              // per-level SPEED % (levels 1-9)
+  b[36]=1;                                            // keep the speed-limited flag ON
+  b[63]=checksum8(b);
+  return {bytes:b, baseSrc:base.src};
+}
+async function doDerestrictWrite(){
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  const target=Math.max(25,Math.min(50, +$("inWriteTarget").value||40));
+  const pct=Math.max(100,Math.min(220, Math.round(target/25*100)));
+  const {bytes:payload, baseSrc}=build6011Payload(pct);
+  if(!confirm("Write a raised speed limit to the controller?\n\n• Per-level speed limit → "+pct+"%  (~"+target+" km/h if the base stays 25)\n• Block 6011, 64 bytes, checksum set, displayless kept ON\n• Base bytes from: "+baseSrc+"\n• Bytes 56–63 are reconstructed (your bike never sends them)\n\nThe firmware may reject this. If it applies and anything feels wrong, turn the bike FULLY off and on to revert. Proceed?")) return;
+  $("writeStatus").textContent="writing… (base: "+baseSrc+")";
+  // capture everything the controller sends back during the write, so we can see its real reply
+  const prevLogAll=$("logAll").checked; $("logAll").checked=true;
+  scanCap=["LekkerFlow WRITE attempt "+new Date().toISOString(), "target "+target+" km/h  speed%="+pct+"  base="+baseSrc,
+           "payload 6011 = "+payload.map(x=>("0"+x.toString(16)).slice(-2)).join(" ")];
+  log("⚡ WRITE 6011 speed%="+pct+" base="+baseSrc+"  "+payload.map(x=>("0"+x.toString(16)).slice(-2)).join(" "));
+  const res=await writeBlock(0x60,0x11,payload);
+  await sleep(1500);                              // let any late reply land in the capture
+  $("logAll").checked=prevLogAll;
+  if(res==="ack"){ $("writeStatus").textContent="✓ Controller sent a NORMAL_ACK. Test-ride to see if the cap moved; power-cycle to revert. (Share the capture below to me.)"; }
+  else if(res==="err"){ $("writeStatus").textContent="✗ Controller ERROR_ACKed the write (firmware-locked). Nothing changed. (Share the capture below to me.)"; }
+  else { $("writeStatus").textContent="No recognisable ACK — see the capture below and Share it to me so I can read the controller's reply."; }
+  // render the capture into the same copyable panel the deep scan uses
+  const acks=scanCap.filter(l=>l.includes("✍ write")||l.includes("ERROR_ACK")||l.startsWith("rx "));
+  lastScanText="===== WRITE RESULT: "+(res||"no-ack")+" =====\n"+scanCap.slice(0,3).join("\n")+"\n\n===== CONTROLLER REPLY ("+acks.length+" frames) =====\n"+scanCap.join("\n");
+  scanCap=null;
+  $("scanText").value=lastScanText; $("scanResult").classList.remove("hidden");
+  $("scanText").scrollIntoView({behavior:"smooth",block:"center"});
+  $("scanCopyMsg").textContent="write capture ready — Copy or Share it to me";
+}
+async function pollBike(){
+  if(!dynKey){log("not connected");return;}
+  const rd=(target,cmd,sub)=>new Uint8Array([0x13,(target<<3)|0x01,cmd,sub,0x00]);
+  for(const f of [rd(2,0x32,0x01),rd(2,0x32,0x00),rd(2,0x32,0x03),rd(2,0x32,0x0c),rd(4,0x34,0x00),rd(2,0x60,0x00)]){
+    await sendData(f); log("→ poll "+hex(f)); await sleep(200);
+  }
+}
+
+// Discover the per-assist-level parameter table: request every controller param
+// group and dump whatever comes back, so we can read the real format before writing.
+async function readTuning(){
+  if(!dynKey){log("not connected");return;}
+  log("=== reading tuning params — copy EVERY [xxxx] line below ===");
+  dumpParams=true;
+  const rd=(target,cmd,sub)=>new Uint8Array([0x13,(target<<3)|0x01,cmd,sub,0x00]);
+  for(let s=0;s<=0x0f;s++){ await sendData(rd(2,0x32,s)); await sleep(130); }
+  for(let s=0;s<=0x08;s++){ await sendData(rd(2,0x60,s)); await sleep(130); }
+  await sleep(1500);
+  dumpParams=false;
+  log("=== tuning read done — paste everything from the first [xxxx] line to here ===");
+}
+
+// DEEP SCAN: read the controller's parameter blocks (6006, 6011-6018, features, lock)
+// where the real/locked speed limit lives, capture raw, and export for analysis.
+async function deepScan(){
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  const prevLogAll=$("logAll").checked; $("logAll").checked=true;
+  dumpParams=true; scanCap=[]; scanCap.push("LekkerFlow deep scan "+new Date().toISOString());
+  scanCap.push("wheelCode="+hex(tele.wheelCode||[])+" circ="+tele.circ+" speedLimit="+tele.speedLimit);
+  log("=== DEEP SCAN: pulling parameter blocks (block-ID ACK) — hold ~25s ===");
+  // The block-ID ACK (mode 2) now streams full blocks. 6006 is a reserved stub ("Rsvd"),
+  // so read the blocks that carry real data: 6011 (per-level table) first, then 6012/6017/6018.
+  mfSrcNode=0x13; mfAckMode=2;
+  const targets=[[0x60,0x11,"6011 per-level table"],[0x60,0x12,"6012"],[0x60,0x17,"6017"],
+                 [0x60,0x18,"6018 abs caps"],[0x60,0x06,"6006 (reserved)"]];
+  const rd=(c,s)=>new Uint8Array([0x13,(2<<3)|0x01,c,s,0x00]);
+  for(const [c,s,bn] of targets){
+    mfBuf={};
+    const tag="--- read "+bn+" ---"; log(tag); scanCap.push(tag);
+    // ONE read only: a second read restarts the controller's stream at chunk 0, so just
+    // send once and let it stream as far as it will (this bike gives chunks 0-6, then ERROR_ACKs).
+    await sendData(rd(c,s)); await sleep(5000);
+    flushBlock(2);                               // decode/flush whatever arrived
+  }
+  await sleep(400);
+  dumpParams=false; $("logAll").checked=prevLogAll;
+  const keyLines=scanCap.filter(l=>l.startsWith("★ BLOCK")||l.includes(" MF op")||l.startsWith("   ⚙"));
+  const nKey=keyLines.length;
+  const summary="===== DECODED SUMMARY ("+nKey+" lines) =====\n"+(nKey?keyLines.join("\n"):"(no 0x60 parameter blocks streamed back)")+"\n\n===== FULL CAPTURE =====\n";
+  lastScanText=summary+scanCap.join("\n"); scanCap=null;
+  log("=== DEEP SCAN done — capture ready below (tap Copy or Share) ===");
+  // show in a copyable textarea + buttons; the file save must come from a fresh
+  // tap (iOS only allows downloads/shares tied to a live gesture), so don't auto-fire it.
+  $("scanText").value=lastScanText; $("scanResult").classList.remove("hidden");
+  $("scanText").scrollIntoView({behavior:"smooth",block:"center"});
+  $("scanCopyMsg").textContent=nKey?("captured "+nKey+" block/decoder lines — Copy or Share it to me"):"no 0x60 blocks came back — send it anyway";
+}
+
+function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null; stopKeepalive();
+  $("btnConnect").disabled=false;$("btnDisconnect").disabled=true;
+  $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true;$("btnFlashTest").disabled=true;
+  $("btnReadTuning").disabled=true;$("btnReset").disabled=true;
+  $("btnDerestrict").disabled=true;$("btnDerestrictOff").disabled=true;$("btnDeepScan").disabled=true;
+  $("btnSaveBackup").disabled=true;$("btnRestoreBackup").disabled=true;$("btnWriteBlock").disabled=true;
+  log("Disconnected."); }
+
+/* ---- wiring ---- */
+$("btnConnect").onclick=connect;
+$("btnDisconnect").onclick=()=>{ if(device?.gatt?.connected)device.gatt.disconnect(); };
+$("btnWriteSpeed").onclick=writeSpeed;
+$("btnReadSpeed").onclick=readSpeed;
+$("btnReadTuning").onclick=readTuning;
+$("btnDeepScan").onclick=deepScan;
+$("btnCopyScan").onclick=async()=>{
+  const t=$("scanText").value; let ok=false;
+  try{ await navigator.clipboard.writeText(t); ok=true; }
+  catch(e){ try{ $("scanText").focus(); $("scanText").select(); ok=document.execCommand("copy"); }catch(_){}}
+  $("scanCopyMsg").textContent=ok?"✓ copied — paste it back to me":"couldn't auto-copy — tap the box, Select All, Copy";
+};
+$("btnShareScan").onclick=()=>{ // runs inside a real tap, so iOS AirDrop/download works
+  if(!lastScanText){ $("scanCopyMsg").textContent="run a deep scan first"; return; }
+  exportFile("lekker-paramscan-"+stamp()+".txt", lastScanText, "text/plain");
+};
+$("btnReset").onclick=resetFactory;
+$("btnSaveBackup").onclick=saveBackup;
+$("btnRestoreBackup").onclick=restoreBackup;
+$("btnWriteBlock").onclick=doDerestrictWrite;
+$("autoMode").onchange=()=>{
+  try{ localStorage.setItem("lf_auto", $("autoMode").checked?"1":""); }catch(e){}
+  if($("autoMode").checked && dynKey){ log("⚙ auto per-mode speed ON"); applyModeSpeed(tele.pasRaw); }
+  else log("⚙ auto per-mode speed OFF");
+};
+// remember the auto-per-mode choice across sessions
+try{ if(localStorage.getItem("lf_auto")) $("autoMode").checked=true; }catch(e){}
+function markPreset(){ const v=parseFloat($("inLimit").value);
+  document.querySelectorAll("#presets .preset").forEach(b=>b.classList.toggle("sel",+b.dataset.v===v)); }
+document.querySelectorAll("#presets .preset").forEach(b=>b.onclick=async()=>{
+  $("inLimit").value=b.dataset.v; markPreset();
+  // 60 🔓 Unlock applies in one tap; other presets just fill the box for Write.
+  if(b.id==="btnUnlock" && dynKey){ await writeLimit(60); setTimeout(readSpeed,600); }
+});
+$("inLimit").addEventListener("input",markPreset);
+$("inCirc").addEventListener("input",()=>{ circTouched=true; });
+markPreset();
+
+/* ---- Trip computer + ride logger ---- */
+const trip = { recording:false, startMs:0, lastMs:0, totalMs:0, movingMs:0,
+  dist:0, wh:0, maxSpeed:0, maxPower:0, startBatt:null, lastBatt:null,
+  samples:[], gps:[], lastFix:null, gpsDist:0, gpsWatch:null };
+const curBatt = ()=> (typeof tele.batt==="number") ? tele.batt : null;
+function fmtTime(s){ s=Math.max(0,Math.round(s)); const h=Math.floor(s/3600),m=Math.floor(s%3600/60),ss=s%60;
+  return h ? h+":"+String(m).padStart(2,"0")+":"+String(ss).padStart(2,"0") : m+":"+String(ss).padStart(2,"0"); }
+
+function tripTick(){
+  const now=Date.now();
+  // live "now" line updates every second whether or not we're recording
+  const fresh = dynKey && (now-(tele.lastRxMs||0) < 3000);
+  const spd = fresh ? Math.max(0,trueSpeed()) : 0; // derestriction-corrected true speed
+  const pw  = fresh ? Math.max(0,(tele.voltage||0)*(tele.current||0)) : 0;
+  $("tNow").textContent = dynKey ? ("now: "+spd.toFixed(1)+" km/h · "+Math.round(pw)+" W")
+                                 : "now: — (connect the bike)";
+  // GPS ground-truth comparison (the real test for derestriction)
+  const gpsFresh = trip.gpsSpeed!=null && (now-(trip.gpsSpeedMs||0)<4000);
+  if($("tGps").checked){
+    $("tCompare").style.display="block";
+    $("tCompare").innerHTML = gpsFresh
+      ? "bike shows <b>"+spd.toFixed(1)+"</b> · GPS <b>"+trip.gpsSpeed.toFixed(1)+"</b> km/h"+(Math.abs(spd-trip.gpsSpeed)>3?" ⚠ differ":"")
+      : "GPS: waiting for fix…";
+  } else { $("tCompare").style.display="none"; }
+  if(!trip.recording){ trip.lastMs=now; return; }
+  const dt=Math.min(5,(now-trip.lastMs)/1000); trip.lastMs=now;
+  if(dt<=0) return;
+  trip.totalMs += dt*1000;
+  trip.dist    += spd*(dt/3600);
+  trip.wh      += pw*(dt/3600);
+  if(spd>0.8) trip.movingMs += dt*1000;
+  if(spd>trip.maxSpeed) trip.maxSpeed=spd;
+  if(pw >trip.maxPower)  trip.maxPower=pw;
+  const b=curBatt(); if(b!=null){ if(trip.startBatt==null)trip.startBatt=b; trip.lastBatt=b; }
+  const row={ el:Math.round((now-trip.startMs)/1000), t:new Date(now).toISOString(),
+    spd:+spd.toFixed(2), pw:Math.round(pw), v:+(tele.voltage||0).toFixed(1),
+    i:+(tele.current||0).toFixed(2), batt:(b==null?"":b), mode:(tele.pasRaw==null?"":tele.pasRaw),
+    factor:+speedFactor().toFixed(3) };
+  if(trip.lastFix && now-trip.lastFix.ms<6000){ row.lat=trip.lastFix.lat; row.lon=trip.lastFix.lon; row.alt=trip.lastFix.alt; }
+  trip.samples.push(row);
+  if(trip.samples.length%10===0) persistTrip();
+  renderTrip();
+  if(trip.gps.length!==trip._drawn){ trip._drawn=trip.gps.length; drawRoute(); }
+}
+function renderTrip(){
+  if(trip.dist<1){ $("tDist").textContent=Math.round(trip.dist*1000); $("tDistU").textContent="m"; }
+  else { $("tDist").textContent=trip.dist.toFixed(2); $("tDistU").textContent="km"; }
+  $("tTime").textContent = fmtTime(trip.movingMs/1000);
+  $("tTimeTot").textContent = "total "+fmtTime(trip.totalMs/1000);
+  const movH=trip.movingMs/3600000;
+  $("tAvgSpd").textContent = (movH>0?trip.dist/movH:0).toFixed(1);
+  $("tMaxSpd").textContent = "max "+trip.maxSpeed.toFixed(1);
+  $("tAvgPw").textContent  = Math.round(movH>0?trip.wh/movH:0);
+  $("tMaxPw").textContent  = "max "+Math.round(trip.maxPower);
+  $("tWh").textContent     = trip.wh.toFixed(0);
+  const usedB=(trip.startBatt!=null&&trip.lastBatt!=null)?(trip.startBatt-trip.lastBatt):null;
+  $("tBatt").textContent   = usedB!=null ? "battery −"+usedB+"%" : "battery –";
+  const eff=trip.dist>0.05?(trip.wh/trip.dist):null;
+  $("tEff").textContent    = eff!=null?eff.toFixed(0):"–";
+  $("tRangeEff").textContent = (eff&&tele.remWh)?("range ~"+Math.round(tele.remWh/eff)+" km"):"range –";
+  $("tGpsDist").textContent = trip.gpsDist>0 ? "GPS "+trip.gpsDist.toFixed(2)+" km" : "\u00a0";
+}
+function setTripStatus(t){ $("tStatus").textContent=t; }
+function startTrip(){
+  if(!trip.startMs) trip.startMs=Date.now();
+  trip.lastMs=Date.now(); trip.recording=true;
+  $("tStart").textContent="⏸ Pause";
+  setTripStatus("Recording… speed, power & battery"+($("tGps").checked?" + GPS":"")+".");
+}
+function pauseTrip(){ trip.recording=false; $("tStart").textContent=trip.startMs?"▶ Resume":"▶ Start ride"; setTripStatus("Paused. Resume or export."); persistTrip(); }
+function resetTrip(){
+  Object.assign(trip,{recording:false,startMs:0,lastMs:0,totalMs:0,movingMs:0,dist:0,wh:0,maxSpeed:0,maxPower:0,startBatt:null,lastBatt:null,samples:[],gps:[],lastFix:null,gpsDist:0});
+  $("tStart").textContent="▶ Start ride"; setTripStatus("Reset. Start a ride to log again.");
+  try{localStorage.removeItem("lf_trip");}catch(e){}
+  renderTrip();
+}
+$("tStart").onclick=()=>{ trip.recording?pauseTrip():startTrip(); };
+$("tReset").onclick=()=>{ if(trip.samples.length && !confirm("Reset this ride? Export first if you want to keep it.")) return; resetTrip(); };
+
+function haversine(a,b){ const R=6371,toR=x=>x*Math.PI/180;
+  const dLat=toR(b.lat-a.lat),dLon=toR(b.lon-a.lon);
+  const s=Math.sin(dLat/2)**2+Math.cos(toR(a.lat))*Math.cos(toR(b.lat))*Math.sin(dLon/2)**2;
+  return R*2*Math.atan2(Math.sqrt(s),Math.sqrt(1-s)); }
+$("tGps").onchange=()=>{
+  if($("tGps").checked){
+    if(!navigator.geolocation){ alertLine("This browser has no GPS."); $("tGps").checked=false; return; }
+    trip.gpsWatch=navigator.geolocation.watchPosition(pos=>{
+      const c=pos.coords, now=Date.now(), fix={lat:+c.latitude.toFixed(6),lon:+c.longitude.toFixed(6),alt:(c.altitude!=null?+c.altitude.toFixed(1):""),ms:now};
+      // GPS ground-truth speed: prefer the device's own speed, else derive from fixes
+      let gspd = (c.speed!=null && c.speed>=0) ? c.speed*3.6 : null;
+      if(gspd==null && trip.lastFix){ const dt=(now-trip.lastFix.ms)/1000; if(dt>0.2) gspd=haversine(trip.lastFix,fix)/dt*3600; }
+      if(gspd!=null && isFinite(gspd)) trip.gpsSpeed=gspd;
+      trip.gpsSpeedMs=now;
+      if(trip.lastFix) trip.gpsDist+=haversine(trip.lastFix,fix);
+      trip.lastFix=fix;
+      if(trip.recording){ fix.spd=gspd!=null?+gspd.toFixed(2):""; trip.gps.push(fix); }
+    }, err=>log("GPS error: "+err.message), {enableHighAccuracy:true,maximumAge:1000,timeout:10000});
+    log("GPS logging on");
+  } else if(trip.gpsWatch!=null){ navigator.geolocation.clearWatch(trip.gpsWatch); trip.gpsWatch=null; log("GPS logging off"); }
+};
+
+function persistTrip(){ try{ localStorage.setItem("lf_trip", JSON.stringify({
+  startMs:trip.startMs,totalMs:trip.totalMs,movingMs:trip.movingMs,dist:trip.dist,wh:trip.wh,
+  maxSpeed:trip.maxSpeed,maxPower:trip.maxPower,startBatt:trip.startBatt,lastBatt:trip.lastBatt,
+  gpsDist:trip.gpsDist,samples:trip.samples.slice(-14400),gps:trip.gps.slice(-14400)})); }catch(e){} }
+function restoreTrip(){ try{
+  const s=localStorage.getItem("lf_trip"); if(!s)return;
+  const o=JSON.parse(s); if(!o||!o.startMs)return;
+  Object.assign(trip,o); trip.recording=false; trip.samples=o.samples||[]; trip.gps=o.gps||[];
+  $("tStart").textContent="▶ Resume";
+  setTripStatus("Recovered your last ride ("+trip.dist.toFixed(2)+" km). Resume, export, or Reset.");
+  renderTrip();
+}catch(e){} }
+
+function exportFile(name,text,mime){
+  try{ const file=new File([text],name,{type:mime});
+    if(navigator.canShare && navigator.canShare({files:[file]})){ navigator.share({files:[file],title:name}).catch(()=>{}); return; }
+  }catch(e){}
+  const blob=new Blob([text],{type:mime}),url=URL.createObjectURL(blob);
+  const a=document.createElement("a"); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),3000);
+}
+function stamp(){ return new Date(trip.startMs||Date.now()).toISOString().slice(0,16).replace(/[:T]/g,"-"); }
+function tripSummary(){ const movH=trip.movingMs/3600000; return {
+  start:new Date(trip.startMs||Date.now()).toISOString(), distance_km:+trip.dist.toFixed(3), gps_distance_km:+trip.gpsDist.toFixed(3),
+  moving_time_s:Math.round(trip.movingMs/1000), total_time_s:Math.round(trip.totalMs/1000),
+  avg_speed_kmh:+(movH>0?trip.dist/movH:0).toFixed(1), max_speed_kmh:+trip.maxSpeed.toFixed(1),
+  avg_power_w:Math.round(movH>0?trip.wh/movH:0), max_power_w:Math.round(trip.maxPower),
+  energy_wh:+trip.wh.toFixed(1), efficiency_wh_km:+(trip.dist>0.05?trip.wh/trip.dist:0).toFixed(1),
+  battery_used_pct:(trip.startBatt!=null&&trip.lastBatt!=null)?(trip.startBatt-trip.lastBatt):null }; }
+function exportCsv(){
+  if(!trip.samples.length){ alertLine("Nothing recorded yet — tap Start ride first."); return; }
+  const head="elapsed_s,time_iso,speed_kmh,power_w,voltage_v,current_a,battery_pct,mode,wheel_factor,lat,lon,alt_m";
+  const lines=trip.samples.map(r=>[r.el,r.t,r.spd,r.pw,r.v,r.i,r.batt,r.mode,r.factor??"",r.lat??"",r.lon??"",r.alt??""].join(","));
+  exportFile("lekker-ride-"+stamp()+".csv", head+"\n"+lines.join("\n"), "text/csv");
+}
+function exportJson(){ exportFile("lekker-ride-"+stamp()+".json", JSON.stringify({summary:tripSummary(),samples:trip.samples,gps:trip.gps},null,1), "application/json"); }
+function exportGpx(){
+  const pts=trip.gps.length?trip.gps:trip.samples.filter(r=>r.lat!=null).map(r=>({lat:r.lat,lon:r.lon,alt:r.alt,ms:Date.parse(r.t)}));
+  if(!pts.length){ alertLine("No GPS points — switch on “Log GPS track” before riding to record a route."); return; }
+  const trkpts=pts.map(p=>'   <trkpt lat="'+p.lat+'" lon="'+p.lon+'">'+((p.alt!==""&&p.alt!=null)?"<ele>"+p.alt+"</ele>":"")+"<time>"+new Date(p.ms).toISOString()+"</time></trkpt>").join("\n");
+  const gpx='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="LekkerFlow" xmlns="http://www.topografix.com/GPX/1/1">\n <trk><name>Lekker ride '+stamp()+'</name><trkseg>\n'+trkpts+'\n </trkseg></trk>\n</gpx>';
+  exportFile("lekker-ride-"+stamp()+".gpx", gpx, "application/gpx+xml");
+}
+$("tExpCsv").onclick=exportCsv; $("tExpGpx").onclick=exportGpx; $("tExpJson").onclick=exportJson;
+
+// ---- route map (self-contained canvas; no tiles/keys, works offline) ----
+function drawRoute(){
+  const cv=$("routeMap"); if(!cv) return;
+  const pts=trip.gps;
+  if(!pts || pts.length<2){ cv.style.display="none"; return; }
+  cv.style.display="block";
+  const ctx=cv.getContext("2d"), W=cv.width, H=cv.height, pad=18;
+  const lats=pts.map(p=>p.lat), lons=pts.map(p=>p.lon);
+  const minLat=Math.min(...lats),maxLat=Math.max(...lats),minLon=Math.min(...lons),maxLon=Math.max(...lons);
+  const kx=Math.cos(((minLat+maxLat)/2)*Math.PI/180);
+  const spanX=Math.max(1e-9,(maxLon-minLon)*kx), spanY=Math.max(1e-9,(maxLat-minLat));
+  const s=Math.min((W-2*pad)/spanX,(H-2*pad)/spanY);
+  const offX=(W-spanX*s)/2, offY=(H-spanY*s)/2;
+  const X=lon=>offX+(lon-minLon)*kx*s, Y=lat=>H-(offY+(lat-minLat)*s); // north up
+  ctx.clearRect(0,0,W,H);
+  ctx.lineWidth=3; ctx.strokeStyle="#38bdf8"; ctx.lineJoin="round"; ctx.lineCap="round";
+  ctx.beginPath(); pts.forEach((p,i)=>{ const x=X(p.lon),y=Y(p.lat); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.stroke();
+  const dot=(p,c)=>{ ctx.fillStyle=c; ctx.beginPath(); ctx.arc(X(p.lon),Y(p.lat),5,0,7); ctx.fill(); };
+  dot(pts[0],"#22c55e"); dot(pts[pts.length-1],"#ef4444");
+  ctx.fillStyle="#9fb3c8"; ctx.font="12px system-ui";
+  ctx.fillText("▲ start  ● end · "+(trip.gpsDist>0?trip.gpsDist.toFixed(2)+" km":""),8,16);
+}
+
+/* ---- Derestriction: wheel-code OR circumference method ---- */
+function deMethod(){ return $("inDeMethod").value; }
+function realCircVal(){ const n=parseInt($("inCirc").value); return (n>=400&&n<=2510)?n:2249; }
+function derestrictD(){ return parseFloat($("inDerestrict").value)||1; }
+// circumference to program: shrunk only for the circ method
+function programmedCircVal(){ return (deMethod()==="circ") ? Math.max(400,Math.min(2510, Math.round(realCircVal()/derestrictD()))) : realCircVal(); }
+// wheel code to program: a faked small code for the code method, else the bike's real code
+function deCodeForWrite(){
+  if(deMethod()==="code"){ const w=WHEELS.find(x=>x[0]===$("inDeCode").value); if(w) return w[1]; }
+  return tele.wheelCode || WHEELS.find(w=>w[0]===$("inWheel").value)?.[1] || [0xc0,0x01];
+}
+// app-side speed correction — only the circumference method needs it (code method keeps circ real → factor 1)
+function speedFactor(){ const prog=tele.circ||realCircVal(); const f=realCircVal()/prog; return (isFinite(f)&&f>0.2&&f<6)?f:1; }
+function trueSpeed(){ return (tele.speed||0)*speedFactor(); }
+function updateDeInfo(){
+  const m=deMethod(); let t="";
+  $("deCodeWrap").style.display = m==="code"?"block":"none";
+  $("deCircWrap").style.display = m==="circ"?"block":"none";
+  if(m==="off"){ t="Off — stock wheel settings, speed shown as-is."; }
+  else if(m==="code"){
+    const w=$("inDeCode").value, real=29;
+    const ratio=real/(parseFloat(w)||real);
+    t="Will tell the controller the wheel is <b>"+w+"″</b> (real 29″). If the limiter uses the wheel size, expect ≈ <b>"+Math.round(30*ratio)+" km/h</b> real. Speedo stays accurate (circumference unchanged). Verify with GPS.";
+  } else { // circ
+    const prog=programmedCircVal(), real=realCircVal(), effD=real/prog;
+    t="Will program <b>"+prog+" mm</b> (real "+real+" mm), app shows true speed ×"+effD.toFixed(2)+". (This method didn't change real speed on your bike.)";
+  }
+  $("deInfo").innerHTML=t;
+}
+$("inDeMethod").onchange=updateDeInfo;
+$("inDeCode").onchange=updateDeInfo;
+$("inDerestrict").onchange=updateDeInfo;
+$("inCirc").addEventListener("input",updateDeInfo);
+try{ const m=localStorage.getItem("lf_demethod"); if(m) $("inDeMethod").value=m; }catch(e){}
+try{ const c=localStorage.getItem("lf_decode"); if(c) $("inDeCode").value=c; }catch(e){}
+try{ const d=localStorage.getItem("lf_derestrict"); if(d) $("inDerestrict").value=d; }catch(e){}
+try{ const rc=localStorage.getItem("lf_realcirc"); if(rc) $("inCirc").value=rc; }catch(e){}
+$("inCirc").addEventListener("change",()=>{ try{localStorage.setItem("lf_realcirc",$("inCirc").value);}catch(e){} });
+
+async function applyDerestrict(){
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  const m=deMethod();
+  if(m==="off"){ alertLine("Pick a method (Wheel-size code is the one to try) first."); return; }
+  const lim=Math.max(parseFloat($("inLimit").value)||60, 50); // keep stored limit high so it isn't the bottleneck
+  try{ localStorage.setItem("lf_demethod",m); localStorage.setItem("lf_decode",$("inDeCode").value);
+       localStorage.setItem("lf_derestrict",$("inDerestrict").value); localStorage.setItem("lf_realcirc",$("inCirc").value); }catch(e){}
+  await writeLimit(lim); // writeLimit uses deCodeForWrite() + programmedCircVal()
+  setTimeout(readSpeed,600);
+  if(m==="code"){ log("→ derestriction (wheel-code) — told controller wheel="+$("inDeCode").value+"\", code "+hex(deCodeForWrite())+", limit "+lim);
+    alertLine("Wheel-code derestriction written (controller now thinks the wheel is "+$("inDeCode").value+"″). Turn on Log GPS track and ride — watch the bike-vs-GPS line. Reverts on a full power-off."); }
+  else { log("→ derestriction (circ) — programmed "+programmedCircVal()+" mm, limit "+lim);
+    alertLine("Circumference derestriction written. (This didn't change real speed before — the wheel-code method is the one to test.)"); }
+}
+async function removeDerestrict(){
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  $("inDeMethod").value="off"; updateDeInfo();
+  try{ localStorage.removeItem("lf_demethod"); localStorage.removeItem("lf_derestrict"); }catch(e){}
+  // method=off → programmed circ = real, code = bike's real/original code
+  const code=tele.origCode||tele.wheelCode||[0xc0,0x01];
+  const circ=realCircVal(), v=25*100;
+  await sendData(new Uint8Array([0x13,0x10,0x32,0x03,0x06, v&0xff,(v>>8)&0xff, code[0],code[1], circ&0xff,(circ>>8)&0xff]));
+  showLimit(25);
+  setTimeout(readSpeed,600);
+  log("→ derestriction removed (real wheel "+hex(code)+" / "+circ+" mm restored)");
+  alertLine("Derestriction removed — back to your real wheel & 25 km/h.");
+}
+$("btnDerestrict").onclick=applyDerestrict;
+$("btnDerestrictOff").onclick=removeDerestrict;
+// populate the wheel-code dropdown (biggest first; default to real 29")
+(function initDeCode(){ const s=$("inDeCode"); if(!s)return;
+  WHEELS.filter(w=>w[0]!=="700c").slice().reverse().forEach(w=>{ const o=document.createElement("option"); o.value=w[0]; o.textContent=w[0]+"″"; s.appendChild(o); });
+  let saved=null; try{ saved=localStorage.getItem("lf_decode"); }catch(e){}
+  s.value = saved || "16"; // default: tell the controller 16" (biggest derestriction to test)
+})();
+updateDeInfo();
+
+setInterval(tripTick,1000);
+restoreTrip();
+drawRoute();
+$("btnClearLog").onclick=()=>$("log").textContent="";
+$("btnPoll").onclick=pollBike;
+$("btnFlashTest").onclick=flashTest;
+(function initWheels(){ const s=$("inWheel"); WHEELS.filter(w=>w[0]!=="700c").forEach(w=>{
+  const o=document.createElement("option");o.value=w[0];o.textContent=w[0]+'″';s.appendChild(o);});
+  s.value="20"; })();
+renderPas();
+checkSupport();
+
+// Register the service worker so the app installs to the home screen and opens
+// offline. Only runs when served over http(s); a no-op when opened as a file.
+if("serviceWorker" in navigator && location.protocol.startsWith("http")){
+  window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+}
+</script>
+</body>
+</html>

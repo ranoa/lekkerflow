@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v38</title>
+<title>LekkerFlow v39</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v38</span></h1>
+      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v39</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -657,11 +657,12 @@ let mfBuf={}, lastMfMs=0, mfSrcNode=0x13, mfAckMode=2; // deep-scan knobs; ackMo
 function handleMultiframe(f){
   if(f.length<5) return false;
   const src=f[0]&0x1f, op=f[1]&0x07, cmd=f[2], sub=f[3], dlc=f[4];
-  // write-ACK detection: a pending multi-frame WRITE resolves on NORMAL_ACK (op2, accepted)
-  // or ERROR_ACK (op3, rejected) echoing the written block's cmd/sub.
-  if(curWrite && src===2 && cmd===curWrite.cmd && sub===curWrite.sub && (op===2||op===3)){
-    curWrite.result = op===2?"ack":"err";
-    const ln="  ✍ write "+(op===2?"ACCEPTED (NORMAL_ACK)":"REJECTED (ERROR_ACK)")+" "+cmd.toString(16)+"/"+("0"+sub.toString(16)).slice(-2);
+  // write-ACK detection: a pending multi-frame WRITE resolves on any NORMAL_ACK (op2,
+  // accepted) or ERROR_ACK (op3, rejected) from the controller (node 2). This controller
+  // echoes the *frame* id (cmd0/subN), not the block id, so we match on src+op, not cmd/sub.
+  if(curWrite && src===2 && (op===2||op===3)){
+    if(curWrite.result===null) curWrite.result = op===2?"ack":"err";
+    const ln="  ✍ write "+(op===2?"NORMAL_ACK":"ERROR_ACK")+" src"+src+" cmd"+cmd.toString(16)+"/"+("0"+sub.toString(16)).slice(-2);
     log(ln); if(scanCap) scanCap.push(ln); return true;
   }
   if(op===3){ // ERROR_ACK — controller rejected something; log it, don't treat as data
@@ -1028,11 +1029,24 @@ async function doDerestrictWrite(){
   const {bytes:payload, baseSrc}=build6011Payload(pct);
   if(!confirm("Write a raised speed limit to the controller?\n\n• Per-level speed limit → "+pct+"%  (~"+target+" km/h if the base stays 25)\n• Block 6011, 64 bytes, checksum set, displayless kept ON\n• Base bytes from: "+baseSrc+"\n• Bytes 56–63 are reconstructed (your bike never sends them)\n\nThe firmware may reject this. If it applies and anything feels wrong, turn the bike FULLY off and on to revert. Proceed?")) return;
   $("writeStatus").textContent="writing… (base: "+baseSrc+")";
+  // capture everything the controller sends back during the write, so we can see its real reply
+  const prevLogAll=$("logAll").checked; $("logAll").checked=true;
+  scanCap=["LekkerFlow WRITE attempt "+new Date().toISOString(), "target "+target+" km/h  speed%="+pct+"  base="+baseSrc,
+           "payload 6011 = "+payload.map(x=>("0"+x.toString(16)).slice(-2)).join(" ")];
   log("⚡ WRITE 6011 speed%="+pct+" base="+baseSrc+"  "+payload.map(x=>("0"+x.toString(16)).slice(-2)).join(" "));
   const res=await writeBlock(0x60,0x11,payload);
-  if(res==="ack"){ $("writeStatus").textContent="✓ Controller ACCEPTED the write. Test-ride to see if the cap moved; power-cycle the bike to revert."; log("✓ 6011 write ACCEPTED"); }
-  else if(res==="err"){ $("writeStatus").textContent="✗ Controller REJECTED the write (firmware-locked). Nothing changed on the bike."; log("✗ 6011 write REJECTED"); }
-  else { $("writeStatus").textContent="No ACK seen — result unknown. Run Deep scan to check whether anything changed."; log("? 6011 write — no ACK"); }
+  await sleep(1500);                              // let any late reply land in the capture
+  $("logAll").checked=prevLogAll;
+  if(res==="ack"){ $("writeStatus").textContent="✓ Controller sent a NORMAL_ACK. Test-ride to see if the cap moved; power-cycle to revert. (Share the capture below to me.)"; }
+  else if(res==="err"){ $("writeStatus").textContent="✗ Controller ERROR_ACKed the write (firmware-locked). Nothing changed. (Share the capture below to me.)"; }
+  else { $("writeStatus").textContent="No recognisable ACK — see the capture below and Share it to me so I can read the controller's reply."; }
+  // render the capture into the same copyable panel the deep scan uses
+  const acks=scanCap.filter(l=>l.includes("✍ write")||l.includes("ERROR_ACK")||l.startsWith("rx "));
+  lastScanText="===== WRITE RESULT: "+(res||"no-ack")+" =====\n"+scanCap.slice(0,3).join("\n")+"\n\n===== CONTROLLER REPLY ("+acks.length+" frames) =====\n"+scanCap.join("\n");
+  scanCap=null;
+  $("scanText").value=lastScanText; $("scanResult").classList.remove("hidden");
+  $("scanText").scrollIntoView({behavior:"smooth",block:"center"});
+  $("scanCopyMsg").textContent="write capture ready — Copy or Share it to me";
 }
 async function pollBike(){
   if(!dynKey){log("not connected");return;}
