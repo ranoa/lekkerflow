@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v35</title>
+<title>LekkerFlow v36</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span style="font-size:13px;opacity:.6;font-weight:600">v35</span></h1>
+      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v36</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -259,6 +259,15 @@
           <span id="scanCopyMsg" class="mini"></span>
         </div>
         <textarea id="scanText" readonly spellcheck="false" style="width:100%;height:180px;margin-top:8px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:pre;overflow:auto;background:#0b0f14;color:#cfe;border:1px solid var(--line);border-radius:8px;padding:8px"></textarea>
+      </div>
+      <div style="margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:10px;background:#0b0f14">
+        <div style="font-weight:700;margin-bottom:2px">🛟 Backup &amp; restore</div>
+        <div class="mini">Save your current speed settings before changing anything. <b>Restore</b> rewrites the speed block (limit + wheel + circumference) exactly as saved — your safety net for any write.</div>
+        <div class="row" style="margin-top:8px">
+          <button class="primary" id="btnSaveBackup" disabled>💾 Save settings backup</button>
+          <button id="btnRestoreBackup" disabled>↩ Restore from backup</button>
+        </div>
+        <div id="bkStatus" class="mini" style="margin-top:6px">No backup saved yet.</div>
       </div>
       <div class="row" style="margin-top:8px">
         <button id="btnReadTuning" disabled>Read tuning params (for per-level tuning)</button>
@@ -593,6 +602,8 @@ function onReady(){
   $("btnReadTuning").disabled=false;$("btnReset").disabled=false;
   $("btnDerestrict").disabled=false;$("btnDerestrictOff").disabled=false;
   $("btnDeepScan").disabled=false;
+  $("btnSaveBackup").disabled=false;
+  try{ if(localStorage.getItem("lf_settings_backup")) $("btnRestoreBackup").disabled=false; }catch(e){}
   startKeepalive();
   tele.pasRaw=null;            // force the next mode frame to count as a change (re-applies auto on reconnect)
   setTimeout(readSpeed,400);   // pull the real limit fast so the tile doesn't sit on the default
@@ -675,9 +686,11 @@ function assembleBlock(st){
   for(let i=0;i<b.length;i++) if(b[i]==null) b[i]=0;
   return b;
 }
+let lastBlocks={}; // id(hex) -> most-recently assembled bytes, for the settings backup
 function finalizeBlock(src,st){
   if(st._done) return; st._done=true;
   const b=assembleBlock(st), id=("000"+(((st.cmd<<8)|st.sub)).toString(16)).slice(-4);
+  lastBlocks[id]={bytes:b.slice(), len:st.len||null};
   const line="★ BLOCK "+id+" from node "+src+" ("+b.length+"B of "+(st.len||"?")+"): "+b.map(x=>("0"+x.toString(16)).slice(-2)).join(" ");
   log(line); if(scanCap) scanCap.push(line);
   decodeBlock(st.cmd,st.sub,b);
@@ -912,6 +925,46 @@ async function resetFactory(){
   try{localStorage.removeItem("lf_derestrict");}catch(e){}
   setTimeout(readSpeed,600);
 }
+// ---- Backup & restore of the speed settings ----
+// Fully reversible: the 0x3203 block (speed limit + wheel code + circumference) is a plain
+// read/write, so we snapshot it and can write it back verbatim. We also record whatever of
+// block 6011 we could read, for your records (that block can't be written back byte-perfect
+// because the controller won't surrender its final 8 bytes — see notes).
+function currentBackup(){
+  return {
+    app:"LekkerFlow", kind:"settings-backup", version:$("verTag")?.textContent||"",
+    savedAt:new Date().toISOString(),
+    speed3203:{ limit_kmh: tele.speedLimit ?? null,
+      wheelCode: tele.origCode||tele.wheelCode||null,
+      wheelCodeLive: tele.wheelCode||null,
+      circ_mm: tele.circ ?? null },
+    mode: tele.pasRaw ?? null,
+    block6011: lastBlocks["6011"]? { hex:lastBlocks["6011"].bytes.map(x=>("0"+x.toString(16)).slice(-2)).join(" "), declaredLen:lastBlocks["6011"].len, bytesRead:lastBlocks["6011"].bytes.length } : null,
+    block6006: lastBlocks["6006"]? lastBlocks["6006"].bytes.map(x=>("0"+x.toString(16)).slice(-2)).join(" ") : null,
+    note:"Restore rewrites the 0x3203 speed block (limit/wheel/circ). 6011 is recorded for reference only."
+  };
+}
+function saveBackup(){
+  if(tele.speedLimit==null){ alertLine("Connect and let it read the current speed settings first (tap Re-read)."); return; }
+  const bk=currentBackup();
+  try{ localStorage.setItem("lf_settings_backup", JSON.stringify(bk)); }catch(e){}
+  $("bkStatus").textContent="Saved "+new Date(bk.savedAt).toLocaleString()+" — limit "+bk.speed3203.limit_kmh+" km/h, wheel "+hex(bk.speed3203.wheelCode||[])+", circ "+bk.speed3203.circ_mm+" mm";
+  $("btnRestoreBackup").disabled=false;
+  exportFile("lekker-settings-backup-"+stamp()+".json", JSON.stringify(bk,null,2), "application/json"); // runs in the tap → iOS-safe
+}
+async function restoreBackup(){
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  let bk; try{ bk=JSON.parse(localStorage.getItem("lf_settings_backup")||"null"); }catch(e){}
+  if(!bk||!bk.speed3203){ alertLine("No saved backup found on this device."); return; }
+  const s=bk.speed3203, lim=Math.round((s.limit_kmh||25)), code=s.wheelCode||[0xc0,0x01], circ=s.circ_mm||2249;
+  if(!confirm("Restore saved speed settings?\n\n• Speed limit "+lim+" km/h\n• Wheel code "+hex(code)+"\n• Circumference "+circ+" mm\n\n(Saved "+new Date(bk.savedAt).toLocaleString()+")")) return;
+  const v=Math.round(lim*100);
+  const frame=new Uint8Array([0x13,0x10,0x32,0x03,0x06, v&0xff,(v>>8)&0xff, code[0],code[1], circ&0xff,(circ>>8)&0xff]);
+  await sendData(frame);
+  log("↩ RESTORED backup: "+lim+" km/h, wheel "+hex(code)+", circ "+circ+"  "+hex(frame));
+  alertLine("Restored your saved speed settings ("+lim+" km/h).");
+  setTimeout(readSpeed,600);
+}
 async function pollBike(){
   if(!dynKey){log("not connected");return;}
   const rd=(target,cmd,sub)=>new Uint8Array([0x13,(target<<3)|0x01,cmd,sub,0x00]);
@@ -951,11 +1004,10 @@ async function deepScan(){
   for(const [c,s,bn] of targets){
     mfBuf={};
     const tag="--- read "+bn+" ---"; log(tag); scanCap.push(tag);
-    for(let attempt=0; attempt<3; attempt++){   // retries merge chunks until the block completes
-      await sendData(rd(c,s)); await sleep(2800);
-      if(mfBuf[2] && mfBuf[2]._done) break;      // fully assembled + decoded
-    }
-    flushBlock(2);                               // decode/flush whatever arrived (partial if incomplete)
+    // ONE read only: a second read restarts the controller's stream at chunk 0, so just
+    // send once and let it stream as far as it will (this bike gives chunks 0-6, then ERROR_ACKs).
+    await sendData(rd(c,s)); await sleep(5000);
+    flushBlock(2);                               // decode/flush whatever arrived
   }
   await sleep(400);
   dumpParams=false; $("logAll").checked=prevLogAll;
@@ -976,6 +1028,7 @@ function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null; stopKeepa
   $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true;$("btnFlashTest").disabled=true;
   $("btnReadTuning").disabled=true;$("btnReset").disabled=true;
   $("btnDerestrict").disabled=true;$("btnDerestrictOff").disabled=true;$("btnDeepScan").disabled=true;
+  $("btnSaveBackup").disabled=true;$("btnRestoreBackup").disabled=true;
   log("Disconnected."); }
 
 /* ---- wiring ---- */
@@ -996,6 +1049,8 @@ $("btnShareScan").onclick=()=>{ // runs inside a real tap, so iOS AirDrop/downlo
   exportFile("lekker-paramscan-"+stamp()+".txt", lastScanText, "text/plain");
 };
 $("btnReset").onclick=resetFactory;
+$("btnSaveBackup").onclick=saveBackup;
+$("btnRestoreBackup").onclick=restoreBackup;
 $("autoMode").onchange=()=>{
   try{ localStorage.setItem("lf_auto", $("autoMode").checked?"1":""); }catch(e){}
   if($("autoMode").checked && dynKey){ log("⚙ auto per-mode speed ON"); applyModeSpeed(tele.pasRaw); }
