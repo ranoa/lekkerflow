@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LekkerFlow v36</title>
+<title>LekkerFlow v37</title>
 <meta name="theme-color" content="#0b0f14">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -84,7 +84,7 @@
   <header>
     <div class="logo">L</div>
     <div>
-      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v36</span></h1>
+      <h1>LekkerFlow <span id="verTag" style="font-size:13px;opacity:.6;font-weight:600">v37</span></h1>
       <div class="sub">Bafang&nbsp;CAN&nbsp;·&nbsp;PairLink&nbsp;BLE control panel</div>
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
@@ -268,6 +268,15 @@
           <button id="btnRestoreBackup" disabled>↩ Restore from backup</button>
         </div>
         <div id="bkStatus" class="mini" style="margin-top:6px">No backup saved yet.</div>
+      </div>
+      <div style="margin-top:12px;padding:12px;border:1px solid #6b4a12;border-radius:10px;background:#140f05">
+        <div style="font-weight:700;margin-bottom:2px">⚡ Persistent write <span class="mini" style="opacity:.7">(experimental · long shot)</span></div>
+        <div class="mini">Writes block 6011 with the per-level speed limit raised, via the real multi-frame write path. Your controller may <b>reject</b> it (firmware-locked) — in which case nothing changes. If it's accepted it may only last until a full power-off. <b>Read 6011 first</b> (run Deep scan), keep your backup, and a full power-cycle is the hard revert.</div>
+        <div class="row" style="margin-top:8px;align-items:center;gap:8px">
+          <label class="mini">Target km/h <input id="inWriteTarget" type="number" value="40" min="25" max="50" step="1" style="width:66px;margin-left:4px"></label>
+          <button id="btnWriteBlock" disabled>⚡ Write raised limit</button>
+        </div>
+        <div id="writeStatus" class="mini" style="margin-top:6px"></div>
       </div>
       <div class="row" style="margin-top:8px">
         <button id="btnReadTuning" disabled>Read tuning params (for per-level tuning)</button>
@@ -603,6 +612,7 @@ function onReady(){
   $("btnDerestrict").disabled=false;$("btnDerestrictOff").disabled=false;
   $("btnDeepScan").disabled=false;
   $("btnSaveBackup").disabled=false;
+  $("btnWriteBlock").disabled=false;
   try{ if(localStorage.getItem("lf_settings_backup")) $("btnRestoreBackup").disabled=false; }catch(e){}
   startKeepalive();
   tele.pasRaw=null;            // force the next mode frame to count as a change (re-applies auto on reconnect)
@@ -647,6 +657,13 @@ let mfBuf={}, lastMfMs=0, mfSrcNode=0x13, mfAckMode=2; // deep-scan knobs; ackMo
 function handleMultiframe(f){
   if(f.length<5) return false;
   const src=f[0]&0x1f, op=f[1]&0x07, cmd=f[2], sub=f[3], dlc=f[4];
+  // write-ACK detection: a pending multi-frame WRITE resolves on NORMAL_ACK (op2, accepted)
+  // or ERROR_ACK (op3, rejected) echoing the written block's cmd/sub.
+  if(curWrite && src===2 && cmd===curWrite.cmd && sub===curWrite.sub && (op===2||op===3)){
+    curWrite.result = op===2?"ack":"err";
+    const ln="  ✍ write "+(op===2?"ACCEPTED (NORMAL_ACK)":"REJECTED (ERROR_ACK)")+" "+cmd.toString(16)+"/"+("0"+sub.toString(16)).slice(-2);
+    log(ln); if(scanCap) scanCap.push(ln); return true;
+  }
   if(op===3){ // ERROR_ACK — controller rejected something; log it, don't treat as data
     const ln="  ⚠ ERROR_ACK src"+src+" cmd"+cmd.toString(16)+" sub"+("0"+sub.toString(16)).slice(-2);
     if(dumpParams) log(ln); if(scanCap) scanCap.push(ln); return true;
@@ -686,7 +703,8 @@ function assembleBlock(st){
   for(let i=0;i<b.length;i++) if(b[i]==null) b[i]=0;
   return b;
 }
-let lastBlocks={}; // id(hex) -> most-recently assembled bytes, for the settings backup
+let lastBlocks={}; // id(hex) -> {bytes,len} most-recently assembled block (for backup / writes)
+let curWrite=null; // {cmd,sub,result} during a multi-frame write; result set by the controller's ACK
 function finalizeBlock(src,st){
   if(st._done) return; st._done=true;
   const b=assembleBlock(st), id=("000"+(((st.cmd<<8)|st.sub)).toString(16)).slice(-4);
@@ -965,6 +983,49 @@ async function restoreBackup(){
   alertLine("Restored your saved speed settings ("+lim+" km/h).");
   setTimeout(readSpeed,600);
 }
+// ---- Multi-frame WRITE (BESST sequence) ----
+// header WRITE_CMD(op0, data=len) → START(op4, bytes0-7) → MF(op5, cmd0/subIdx, 8B each)
+// → END(op6, cmd0/sub=idx, last 8B). Checksum8 (sum bytes0-62 &0xff) in byte63.
+function checksum8(b){ let s=0; for(let i=0;i<63;i++) s=(s+(b[i]||0))&0xff; return s; }
+async function writeBlock(cmd,sub,bytes){
+  const N=bytes.length;
+  curWrite={cmd,sub,result:null};
+  const send=f=>{ lastMfMs=Date.now(); return sendData(f); }; // lastMfMs holds keepalive off
+  await send(new Uint8Array([0x13,(2<<3)|0x00,cmd,sub,0x01,N&0xff])); await sleep(150); // WRITE_CMD header (len)
+  await send(new Uint8Array([0x13,(2<<3)|0x04,cmd,sub,0x08,...bytes.slice(0,8)])); await sleep(150); // START bytes0-7
+  let off=8, idx=0;
+  while(N-off>8){ await send(new Uint8Array([0x13,(2<<3)|0x05,0x00,idx,0x08,...bytes.slice(off,off+8)])); off+=8; idx++; await sleep(150); }
+  await send(new Uint8Array([0x13,(2<<3)|0x06,0x00,idx,(N-off)&0xff,...bytes.slice(off)])); // END last chunk
+  for(let i=0;i<20 && curWrite.result===null;i++) await sleep(100); // wait up to ~2s for the ACK
+  const r=curWrite.result; curWrite=null; return r; // "ack" | "err" | null
+}
+// build a 64-byte 6011 image from the freshest read (bytes 0-55), with per-level speed% raised.
+function build6011Payload(speedPct){
+  const src=lastBlocks["6011"];
+  if(!src || src.bytes.length<56) return null;       // need a fresh read of at least bytes 0-55
+  const b=src.bytes.slice(); while(b.length<64) b.push(0);
+  b[58]=1;                                            // displayless_mode ON (this bike has no display)
+  for(let i=49;i<=57;i++) b[i]=speedPct;              // per-level SPEED % (levels 1-9)
+  b[36]=1;                                            // keep the speed-limited flag ON
+  b[63]=checksum8(b);
+  return b;
+}
+async function doDerestrictWrite(){
+  if(!dynKey){ alertLine("Connect to the bike first."); return; }
+  const src=lastBlocks["6011"];
+  if(!src || src.bytes.length<56){ alertLine("Run Deep scan first — I need a fresh read of block 6011 to base the write on."); return; }
+  const target=Math.max(25,Math.min(50, +$("inWriteTarget").value||40));
+  const pct=Math.max(100,Math.min(220, Math.round(target/25*100)));
+  const payload=build6011Payload(pct);
+  if(!payload){ alertLine("Couldn't build the payload — read 6011 first."); return; }
+  if(!confirm("Write a raised speed limit to the controller?\n\n• Per-level speed limit → "+pct+"%  (~"+target+" km/h if the base stays 25)\n• Block 6011, 64 bytes, checksum set, displayless kept ON\n• Bytes 56–63 are reconstructed (your bike never sends them)\n\nThe firmware may reject this. If it applies and anything feels wrong, turn the bike FULLY off and on to revert. Proceed?")) return;
+  $("writeStatus").textContent="writing…";
+  log("⚡ WRITE 6011 speed%="+pct+"  "+payload.map(x=>("0"+x.toString(16)).slice(-2)).join(" "));
+  const res=await writeBlock(0x60,0x11,payload);
+  if(res==="ack"){ $("writeStatus").textContent="✓ Controller ACCEPTED the write. Test-ride to see if the cap moved; power-cycle the bike to revert."; log("✓ 6011 write ACCEPTED"); }
+  else if(res==="err"){ $("writeStatus").textContent="✗ Controller REJECTED the write (firmware-locked). Nothing changed on the bike."; log("✗ 6011 write REJECTED"); }
+  else { $("writeStatus").textContent="No ACK seen — result unknown. Run Deep scan to check whether anything changed."; log("? 6011 write — no ACK"); }
+}
 async function pollBike(){
   if(!dynKey){log("not connected");return;}
   const rd=(target,cmd,sub)=>new Uint8Array([0x13,(target<<3)|0x01,cmd,sub,0x00]);
@@ -1028,7 +1089,7 @@ function onDisconnect(){ setStatus(false,"Disconnected"); dynKey=null; stopKeepa
   $("btnWriteSpeed").disabled=true;$("btnReadSpeed").disabled=true;$("btnFlashTest").disabled=true;
   $("btnReadTuning").disabled=true;$("btnReset").disabled=true;
   $("btnDerestrict").disabled=true;$("btnDerestrictOff").disabled=true;$("btnDeepScan").disabled=true;
-  $("btnSaveBackup").disabled=true;$("btnRestoreBackup").disabled=true;
+  $("btnSaveBackup").disabled=true;$("btnRestoreBackup").disabled=true;$("btnWriteBlock").disabled=true;
   log("Disconnected."); }
 
 /* ---- wiring ---- */
@@ -1051,6 +1112,7 @@ $("btnShareScan").onclick=()=>{ // runs inside a real tap, so iOS AirDrop/downlo
 $("btnReset").onclick=resetFactory;
 $("btnSaveBackup").onclick=saveBackup;
 $("btnRestoreBackup").onclick=restoreBackup;
+$("btnWriteBlock").onclick=doDerestrictWrite;
 $("autoMode").onchange=()=>{
   try{ localStorage.setItem("lf_auto", $("autoMode").checked?"1":""); }catch(e){}
   if($("autoMode").checked && dynKey){ log("⚙ auto per-mode speed ON"); applyModeSpeed(tele.pasRaw); }
